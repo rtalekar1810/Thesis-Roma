@@ -1,0 +1,12 @@
+# Added on top of the Husarion stack's compose.yaml on the robot (their files stay untouched):
+#   docker compose -f compose.yaml -f ~/slam-roma/robot/compose.slamroma.yaml [-f ~/slam-roma/robot/compose.camera.yaml] up -d
+# rosbot.sh (TARGET=robot) builds this command for you.
+#
+# Nav2 uses our settings file and our map folder instead of the stack's own:
+#   NAV2_ROBOT_PARAMS = nav2_params_robot_lidar.yaml (laser only) or nav2_params_robot.yaml (laser + camera)
+#   maps/robot/map.yaml = the map Nav2 loads when SLAM=False (written by 'rosbot.sh save')
+services:
+  navigation:
+    volumes:
+      - ${SLAM_ROMA_DIR:?set SLAM_ROMA_DIR}/config/${NAV2_ROBOT_PARAMS:-nav2_params_robot_lidar.yaml}:/params.yaml
+      - ${SLAM_ROMA_DIR:?set SLAM_ROMA_DIR}/maps/robot:/maps

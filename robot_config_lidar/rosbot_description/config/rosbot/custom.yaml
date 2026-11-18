@@ -1,0 +1,14 @@
+---
+# ROSbot with an Intel RealSense D435 (CAM02) instead of the default Orbbec Astra.
+# Tilted 12 deg down so it sees the floor ~0.5 m ahead as well as table edges.
+components:
+  - type: LDR02
+    parent_link: cover_link
+    xyz: 0.02 0.0 0.0
+    rpy: 0.0 0.0 0.0
+
+  - type: CAM02
+    parent_link: camera_mount_link
+    xyz: 0.0 0.0 0.0
+    rpy: 0.0 0.21 0.0
+    device_namespace: camera

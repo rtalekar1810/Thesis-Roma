@@ -1,0 +1,12 @@
+# test runs, logs and screenshots (large, made by the scripts)
+results/
+# Python cache
+__pycache__/
+*.pyc
+# 3D voxel files of the furniture mapper (large, rebuilt while mapping)
+*.npz
+# Word versions of the docs (rebuilt with docs/build_docx/build.sh)
+docs/*.docx
+# editor files
+.vscode/
+*.swp

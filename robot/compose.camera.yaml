@@ -1,0 +1,19 @@
+# RealSense D435 + depth_obstacles.py on the robot (see launch/robot_camera.launch.py).
+# Used together with compose.slamroma.yaml when CAMERA=realsense.
+services:
+  slam_roma_camera:
+    build:
+      context: ${SLAM_ROMA_DIR:?set SLAM_ROMA_DIR}/robot
+      dockerfile: Dockerfile.camera
+    image: slam-roma-camera:humble
+    restart: unless-stopped
+    network_mode: host
+    privileged: true
+    devices:
+      - /dev/bus/usb:/dev/bus/usb
+    volumes:
+      - ${SLAM_ROMA_DIR:?set SLAM_ROMA_DIR}:/slam-roma:ro
+    command: >
+      bash -lc "source /opt/ros/humble/setup.bash &&
+      ros2 launch /slam-roma/launch/robot_camera.launch.py
+      x:=${CAM_X:-0.17} y:=${CAM_Y:-0.0} z:=${CAM_Z:-0.10} pitch:=${CAM_PITCH:-0.21}"
