@@ -122,6 +122,8 @@ stop_all() {
   pkill -9 -f "/opt/ros/humble/lib/(ros_gz_bridge|controller_manager|laser_filters)/" 2>/dev/null || true
   pkill -9 -f "rosbot_ws/install/.*/lib/" 2>/dev/null || true
   pkill -9 -f "scripts/(frontier_explorer|new_object_detector|obstacles|depth_obstacles|furniture_mapper).py" 2>/dev/null || true
+  # the windows opened by open_term wait for Enter after their program ends: close them too
+  pkill -f "\[exited\] press Enter to close" 2>/dev/null || true
   ros2 daemon stop >/dev/null 2>&1 || true
 }
 

@@ -35,7 +35,7 @@ robot_compose() {  # <SLAM True|False> <nav2 params file> <docker compose argume
   local files='-f compose.yaml -f "$SR/robot/compose.slamroma.yaml"'
   [ "$CAMERA" = realsense ] && files="$files"' -f "$SR/robot/compose.camera.yaml"'
   ssh_robot "set -e; SR=\$HOME/$ROBOT_SLAM_DIR; cd \$HOME/$ROBOT_STACK_DIR; \
-    export SLAM=$slam SLAM_ROMA_DIR=\$SR NAV2_ROBOT_PARAMS=$params \
+    export SLAM=$slam SLAM_ROMA_DIR=\$SR NAV2_ROBOT_PARAMS=$params ROS_DOMAIN_ID=$ROS_DOMAIN_ID \
            CAM_X=$CAM_X CAM_Y=$CAM_Y CAM_Z=$CAM_Z CAM_PITCH=$CAM_PITCH; \
     docker compose $files $*"
 }
@@ -67,7 +67,7 @@ robot_ros_link() {  # can this laptop see the robot's ROS topics over Wi-Fi? If 
       local renv; renv=$(ssh_robot "cd \$HOME/$ROBOT_STACK_DIR && docker compose exec -T rosbot printenv" 2>/dev/null \
                           | grep -E '^(ROS_DOMAIN_ID|RMW_IMPLEMENTATION|ROS_LOCALHOST_ONLY|FASTRTPS_DEFAULT_PROFILES_FILE|CYCLONEDDS_URI)=')
       echo "  robot  : ${renv:-(could not read)}" | tr '\n' ' '; echo
-      echo "  laptop : ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0} RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp (default)} ROS_LOCALHOST_ONLY=${ROS_LOCALHOST_ONLY:-0}"
+      echo "  laptop : ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0} RMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_fastrtps_cpp (default)} ROS_LOCALHOST_ONLY=${ROS_LOCALHOST_ONLY:-0} FASTDDS_BUILTIN_TRANSPORTS=${FASTDDS_BUILTIN_TRANSPORTS:-(unset)}"
       echo "  Fix: the same ROS_DOMAIN_ID and RMW on both (export them in robot/robot.env), ROS_LOCALHOST_ONLY=0,"
       echo "       laptop firewall off for the robot network (sudo ufw status), and a Wi-Fi that passes multicast."
       echo "       Test by hand:  TARGET=robot $0 ssh  ->  docker compose exec rosbot ros2 topic list"

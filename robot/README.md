@@ -61,6 +61,7 @@ TARGET=robot ./rosbot.sh stop         # stops the laptop programs AND the robot 
 | Symptom | What to do |
 |---|---|
 | "Robot … does not answer" | The laptop is not on the robot's Wi-Fi, or the IP in `robot/robot.env` is wrong |
+| Lidar spins, but no data on the laptop or the Jetson (outside the containers) | Fixed in our compose files (shared memory → `ipc: host` + UDP-only network profile). Make sure you started with `TARGET=robot ./rosbot.sh map`/`nav`, not with plain `docker compose up` in the old folder |
 | "No ROS connection to the robot" | The stack runs, but the laptop sees no topics. The message prints both sides' `ROS_DOMAIN_ID` / `RMW_IMPLEMENTATION`: make them equal (export them in `robot/robot.env`); `sudo ufw disable` on the laptop for the test; some Wi-Fi routers block multicast |
 | `check`: clocks FAIL | Sync the clocks (setup step 4) |
 | `check`: `/camera/...` FAIL | `TARGET=robot ./rosbot.sh logs slam_roma_camera` (camera unplugged? USB 3 port?) |

@@ -860,6 +860,314 @@ Side note: in this dry run the lab with the **laser only** reached both (short) 
 ![Dry run of the real-robot test in the simulation](images/robot_test_dryrun_rviz.png)
 *Figure 4.32: dry run of the real-robot test in the simulation. The robot has reached the tape mark "by the door" ("reached", 0.00 m remaining).*
 
+### Step 4.35: New office map, then: does the robot notice objects that are not in the map? (18 November 2026, 14:40–15:00)
+
+**Task.** Let the robot learn the office map again by itself (with the ROSbot XL settings), then put six objects in the room that are not in the map, drive the robot past them, and check whether the detector finds each one.
+
+**Challenges faced.**
+1. The first two mapping runs were stopped before the explorer had finished, so no map was saved. The map is only written at the end ("Phase 1 done").
+2. The tour first reported a localization error of about 6.5 m at every goal. That was wrong: I had started the tour by hand without telling it where the robot was placed in the office. Gazebo measures from the room's corner, and the map starts where the robot was placed (4 m, 5 m), so every "true" position was shifted by that amount (problem F-26).
+3. The way back to the start timed out: the robot stopped 0.46 m short, after 13 recovery manoeuvres, next to the chair that was placed in the aisle near the start.
+
+**How I resolved them.**
+1. The third mapping run was left running until it finished on its own (about 10 minutes).
+2. I corrected the three measurements by the placement point. The tour program now looks up the placement point of the room by itself, so starting it by hand gives the right numbers too.
+3. Not fixed. It is the known behaviour near obstacles close to a goal (see F-24).
+
+**Result.**
+- **Map:** the laser map shows the walls, doors and three rooms cleanly. The camera added 3,353 cells (8.4 m²) of furniture: desk tops, chairs and the meeting table.
+- **Detection: all 6 objects were found**, each within 0.15–0.58 m of where it really stood. This includes the 10 cm box that the laser cannot see:
+
+| Object placed | True position (m) | Found at (m) | Distance |
+|---|---|---|---|
+| Chair in the aisle | (1.8, 0.0) | (1.66, −0.04) | 0.15 m |
+| Box by the print-room door | (4.0, −0.8) | (3.65, −0.79) | 0.35 m |
+| Bin | (4.0, 1.1) | (3.70, 1.11) | 0.30 m |
+| Chair outside the meeting room | (4.3, 2.0) | (4.09, 2.08) | 0.22 m |
+| Low box (10 cm, below the laser) | (2.4, 1.0) | (2.62, 0.93) | 0.23 m |
+| Side table (only thin legs) | (2.0, −3.6) | (1.52, −3.92) | 0.58 m |
+
+The side table was reported as three separate small objects (its legs), which gives 8 reports for 6 objects. No moving objects were reported, which is correct: nobody walked in this run.
+- **Localization:** the error after the corrected measurements was 0.14 m, 0.11 m and 0.14 m. The robot really arrived at the meeting room and the manager's office. In the office room with these changes, the robot stayed well localized, unlike in the lab (Step 4.33).
+
+![Office detection test in RViz](images/office_detect_rviz.png)
+*Figure 4.33: RViz after the office tour. The orange circles are the objects the detector reported as new; the camera's furniture map is drawn on top of the laser map.*
+
+### Step 4.36: Does the robot notice a walking person? (18 November 2026, 15:02–15:12)
+
+**Task.** In the office, with the new map and no other test objects, let a simulated person walk back and forth (along x = 3 m, from y = −4 m to +4 m, 0.4 m/s) about 3 m from the standing robot. Check whether the detector reports it as a **moving** object, and how well it follows it.
+
+**Challenges faced.**
+1. My first try ran right after the static-object test. The person was found, but its position stopped updating after about 60 s, and the six static objects were still in the room, so the result was mixed up. I stopped everything and redid the test from a clean start.
+2. After "stop", two RViz windows stayed open, waiting for Enter (problem F-28).
+3. On the first restart, Nav2 did not come up (it timed out waiting for AMCL; the log showed nothing useful). A second clean restart worked.
+4. One person was reported as **four** different moving objects (problem F-27).
+
+**How I resolved them.**
+1. Clean redo: navigation only, then only the walking person. Every 10 s I wrote down the person's true position from Gazebo and what the detector reported.
+2. The stop command now also closes the windows that wait for Enter.
+3. Stopping everything (including the background ROS helper) and starting again. Noted; it did not happen again.
+4. Not fixed yet. The cause is understood: whenever the person walks out of the robot's view (behind the desks, or more than about 2.2 m along the walk), the detector loses it. When the person comes back, the detector starts a new track instead of recognising the same person. The old tracks also stay in the list.
+
+**Result.**
+- **The person was detected as moving every time it was in view**, and never as a static object. While it was tracked, the reported position was within about 0.25 m of the true one along the walk (Figure 4.34).
+- **No false alarms:** the furniture in the room was not reported as new (0 static objects).
+- **Weak points:**
+  - one person became 4 tracks (F-27);
+  - at the far ends of the walk the person was not seen at all, because desks hid it and the distance was larger;
+  - when the person stopped walking, it was still listed as "moving", because the label comes from how it moved before.
+- **Meaning for the thesis:** the robot can tell a moving person apart from new furniture. To count people or follow one person over time, the detector would need to re-recognise a track that comes back into view.
+
+![Walking person: true position vs detector](images/office_moving_person.png)
+*Figure 4.34: the walking person's true position (grey line) and the detector's reports (dots, one colour per track). In the grey bands the person was out of view. Each new colour means the detector started a new track for the same person.*
+
+### Step 4.37: Walking person again, this time with the robot driving (18 November 2026, 15:14–15:18)
+
+**Task.** Repeat Step 4.36 properly. The robot drives its office tour (meeting room → manager's office → start), while the person walks back and forth across the robot's path. RViz stays open, so the detection can be seen live.
+
+**Challenges faced.**
+1. In Step 4.36 the robot only stood still; I had not sent it anywhere. That is not the real situation: the robot must notice people while it is moving.
+2. RViz had closed by itself during Step 4.36, so nothing could be seen on the screen, although the detector was working (it kept sending the markers).
+
+**How I resolved them.**
+1. A clean restart, then the person walks and the tour runs at the same time. Every 10 s I recorded the true position of the person and of the robot, and what the detector reported. Every 40 s I took an RViz screenshot.
+2. I checked that RViz was running before starting, and the screenshots show it was open the whole time.
+
+**Result.**
+- **The person was detected as moving while the robot was driving.** It was seen in 11 of the 14 samples; the 3 misses were when it was at the far ends of its walk, behind desks. While tracked, the reported position was on average 0.51 m from the true one (at most 0.88 m). This is worse than with the robot standing still (about 0.25 m), mostly because the person moves on between the detector's update and the sample.
+- In RViz the person appears as a red cylinder labelled "#1 moving 0.3 m/s", with a red trail of where it walked (Figure 4.36).
+- **One person became 3 tracks** this time (F-27, still open).
+- **2 static reports where no test object was placed** (at (8.8, 0.8) and (6.0, 4.4)). Most likely furniture that the map caught only partly. They are false alarms for this test.
+- **Navigation:** Nav2 reported all 3 goals as reached. The robot really arrived at the manager's office and the start (localization error 0.14 m and 0.08 m). At the meeting room it stopped 0.39 m from the goal with a localization error of 0.46 m. The person crossing its path did not make it lose its position.
+
+![Walking person while the robot drives](images/office_moving_person_driving.png)
+*Figure 4.35: the person's true position (grey), the detector's reports (dots, one colour per track) and the robot's own movement (orange, dashed) while it drove the tour.*
+
+![RViz while the robot drives and the person walks](images/office_moving_driving_rviz.png)
+*Figure 4.36: RViz 40 s into the run. In the middle, the walking person as a red marker ("#1 moving 0.3 m/s") with its red trail. Top left, the robot in the meeting room, and an orange static report.*
+
+### Step 4.38: Learning the office map again: the map came out bent (19 November 2026, 02:45–02:59)
+
+**Task.** Let the robot learn the office map once more by itself, exactly as on 18 November (Step 4.35).
+
+**Challenges faced.**
+1. The robot finished on its own and saved the map, but the map is **bent**: the top part of the office (the meeting room and the top wall) is turned by a few degrees, and some walls appear twice (Figure 4.37).
+2. The scores confirm it. Walls within 5 cm of the true position: **74%** (18 November: 87%). Within 10 cm: **83%** (18 November: 96%). The camera map was bent the same way, because it is placed on top of the laser map.
+
+**How I resolved them.**
+1. Before starting I had saved the 18 November map in `maps/xl/backup_office_20261118/`, so the good map was not lost.
+2. The cause is not known yet. Same room, same settings, same program, but a different result. Most likely the map program lost track of the robot's turning somewhere on the way, and it did not notice and correct it when it came back to a place it knew. Logged as problem F-29.
+
+**Result.** The same set-up can give a good map one day and a bent one the next. For the thesis this means:
+- a map must always be checked (by eye or with the score) before it is used for navigation tests;
+- for comparisons between runs, every run must use the same, checked map.
+
+![Good and bent office map](images/office_map_bad_vs_good.png)
+*Figure 4.37: left, the office map from 18 November (walls straight). Right, the map from 19 November: the top part is turned and some walls appear twice.*
+
+**Redo (03:00–03:12).** I kept the bent map in `maps/xl/bent_office_20261119/` and let the robot learn the office once more, with nothing changed. This time the map came out straight again: **86%** of walls within 5 cm and **95%** within 10 cm, almost the same as on 18 November (87% / 96%). The camera added 3,987 cells (10.0 m²) of furniture. This map is now the active office map.
+
+So out of three runs with the same set-up, one map came out bent. The fault appears only sometimes, which makes it harder to find. Because of this, every map is scored before it is used.
+
+![Three office maps](images/office_map_three_runs.png)
+*Figure 4.38: the three office maps side by side: 18 November (good), 19 November first try (bent), 19 November redo (good again).*
+
+### Step 4.39: Finding objects that are not in the new office map (19 November 2026, 03:15–03:24)
+
+**Task.** Use the new office map from Step 4.38 (the redo). Put the six test objects in the room, let the robot drive its tour (meeting room → manager's office → start), and check whether it finds each object as "new and not moving".
+
+**Challenges faced.**
+1. The side table touches the floor only with four thin legs, so it can show up as several small objects.
+2. There are more reports than objects. Some objects were reported twice, and one report shows something that is not there.
+
+**How I resolved them.**
+1. I compared every report with the true object positions (and, for the table, with its four legs). I drew both on the learned map (Figure 4.39).
+2. Each extra report was sorted into one of three groups: a second report of the same object, a table leg, or a real false alarm.
+
+**Result.**
+- **All 6 objects were found**, including the 10 cm box that the laser cannot see:
+
+| Object placed | Found at (m) | Distance from the true position |
+|---|---|---|
+| Chair in the aisle (1.8, 0.0) | (2.06, 0.12) | 0.29 m |
+| Box by the print-room door (4.0, −0.8) | (4.00, −0.87) | 0.07 m |
+| Bin (4.0, 1.1) | (4.10, 1.10) | 0.10 m |
+| Chair outside the meeting room (4.3, 2.0) | (4.38, 1.89) | 0.14 m |
+| Low box, 10 cm (2.4, 1.0) | (2.63, 0.93) | 0.24 m |
+| Side table (2.0, −3.6) | all 4 legs, each within about 0.25 m | – |
+
+- **13 reports for 6 objects:**
+  - the 4 table legs, each reported separately;
+  - one more report between the table legs, wrongly marked as "moving";
+  - the box and the low box were each reported twice;
+  - **1 real false alarm**, at (−0.7, 3.8), where nothing was placed. It was seen only 29 times, against hundreds of times for the real objects.
+- **Compared with Step 4.35** (the 18 November map): all objects were found both times. This time all four table legs were found (before: three), but there were more double reports.
+- **Navigation:** Nav2 reported all 3 goals reached. The robot really arrived at the meeting room and the manager's office (localization error 0.17 m and 0.12 m). At the start it stopped 0.32 m away (error 0.26 m), right next to the chair in the aisle.
+- **Meaning for the thesis:** with a good map, the robot reliably notices what is new in the room. The weak point is the counting: one object can become several reports. Merging reports that are close together and seen together would fix most of this.
+
+![Test objects vs detections on the learned map](images/office_static_detect_map.png)
+*Figure 4.39: the new office map with the six test objects (blue squares; for the table, its four legs) and what the robot reported (orange: new static object; red: wrongly marked as moving).*
+
+![RViz after the tour](images/office_static_detect_rviz.png)
+*Figure 4.40: RViz after the tour. The orange markers are the objects the robot reported as new.*
+
+### Step 4.40: Office map, fourth run (19 November 2026, 03:57–04:09)
+
+**Task.** Let the robot learn the empty office map once more, and check whether it comes out straight (problem F-29).
+
+**Challenges faced.** The fault from Step 4.38 (a bent map) appears only sometimes, so every new map has to be checked before it is used.
+
+**How I resolved them.** I saved the previous good map in `maps/xl/good_office_20261119_redo/` first. After the run I scored the new map against the true room and looked at it.
+
+**Result.** The map came out straight, and it is **the best office map so far**:
+
+| Office map | Walls within 5 cm | Walls within 10 cm | Room outline found |
+|---|---|---|---|
+| 18 Nov | 87% | 96% | 94% |
+| 19 Nov, 1st try (bent) | 74% | 83% | 97% |
+| 19 Nov, redo | 86% | 95% | 89% |
+| **19 Nov, 4th run (now active)** | **88%** | **98%** | **96%** |
+
+The camera added 3,451 cells (8.6 m²) of furniture: desks, chairs and the meeting table are filled in. So far, **1 of 4 runs** gave a bent map.
+
+### Step 4.41: Finding the test objects with the fourth office map (19 November 2026, 04:11–04:17)
+
+**Task.** Repeat the object test from Step 4.39 on the new, best-scoring office map (Step 4.40): the same six objects in the same places, the same tour.
+
+**Challenges faced.**
+1. There were **5 false alarms** this time (Step 4.39: 1), although this map scored best against the true room.
+
+**How I resolved them.**
+1. I looked up which real furniture stands next to each false alarm:
+   - two are next to the plant at the top;
+   - one each is next to a chair, the fridge and a desk.
+
+   All are places where the robot drove close by on this tour. This map's camera layer holds less furniture (8.6 m²) than the previous map's (10.0 m²). So parts of real furniture that are **not in the map** look "new" to the detector. Logged as problem F-30.
+
+**Result.**
+- **All 6 objects were found again**, closer than before:
+
+| Object placed | Distance from the true position (Step 4.39 → now) |
+|---|---|
+| Chair in the aisle | 0.29 m → **0.11 m** |
+| Box | 0.07 m → 0.13 m |
+| Bin | 0.10 m → 0.15 m |
+| Chair outside the meeting room | 0.14 m → **0.07 m** |
+| Low box, 10 cm | 0.24 m → 0.32 m |
+| Side table | 4 legs → **3 of 4 legs** (each within 0.16 m) |
+
+- **13 reports:** 8 belong to the six objects, and **5 are false alarms** (Figure 4.41). No object was wrongly called "moving" this time.
+- **Navigation: best tour so far.** The robot really arrived at all 3 goals, with localization errors of 0.19 m, 0.11 m and 0.06 m.
+- **Comparison of the three object tests:**
+
+| Test | Map | Objects found | Reports | False alarms |
+|---|---|---|---|---|
+| Step 4.35 | 18 Nov | 6 of 6 | 8 | 0 |
+| Step 4.39 | 19 Nov redo | 6 of 6 | 13 | 1 |
+| Step 4.41 | 19 Nov 4th run | 6 of 6 | 13 | 5 |
+
+- **Meaning for the thesis:** finding the objects is reliable: 6 of 6 every time. The number of false alarms depends on **how much of the real furniture made it into the map**. A map can score well on walls and still be missing parts of furniture. So the furniture layer of the map should also be checked, not only the walls. And reports should only count when they are seen often enough.
+
+![Detections and false alarms on the fourth office map](images/office_static_detect_map2.png)
+*Figure 4.41: the fourth office map. Blue squares: the test objects. Orange: reports that match a test object. Red crosses: false alarms, each next to real furniture (plant, chair, fridge, desk) that is only partly in the map.*
+
+### Step 4.42: Walking person with the fourth office map, robot driving (19 November 2026, 04:19–04:23)
+
+**Task.** Repeat the moving-object test from Step 4.37 on the fourth office map: the person walks back and forth across the robot's path, while the robot drives its tour.
+
+**Challenges faced.**
+1. The small helper that writes down the positions every 10 s had been in a temporary folder, which was cleared overnight. The tour had already started without it.
+2. While I was stopping everything at the end, my stop command matched its own name and ended itself (exit code 144). Everything else was still running.
+
+**How I resolved them.**
+1. I rewrote the helper as a permanent project script (`scripts/track_sampler.sh`) and started it during the run. The first sample came 20 s late; 14 samples were still recorded.
+2. I ran the normal stop command again and checked that nothing was left running. Lesson: never stop a program by a name that also appears in the stop command itself.
+
+**Result.**
+- **The person was detected as moving in 11 of 14 samples while the robot drove.** The 3 misses were at the far ends of the walk, behind the desks. Average distance from the true position: **0.49 m** (at most 0.88 m). This is almost the same as Step 4.37 (11 of 14, 0.51 m), so the result repeats.
+- **One person became 4 tracks** (Step 4.37: 3). Problem F-27 is still open.
+- **2 static false alarms**, both next to furniture: one in the meeting room, one in the manager's office.
+- **Navigation:** the robot really arrived at all 3 goals (localization errors 0.16 m, 0.15 m and 0.05 m). The walking person did not disturb it.
+
+![Walking person, fourth office map](images/office_moving_person_driving2.png)
+*Figure 4.42: the person's true position (grey), the detector's reports (dots, one colour per track) and the robot's own movement (orange, dashed).*
+
+### Step 4.43: How much computing power does the system need? (19 November 2026, 04:24–04:31)
+
+**Task.** Measure the CPU load and memory of every part of the system, to estimate whether the robot's own computer (Jetson Orin NX) can run its share.
+
+**Challenges faced.**
+1. In the simulation, the simulator itself (Gazebo) uses the most CPU, but it does not exist on the real robot. It must be counted separately.
+2. The simulation runs **slower than real time**: 0.43× while mapping and 0.37× while navigating. So the programs get less data per second than on the real robot, and the measured load is **too low** for real use.
+3. The laptop's processor (Intel i9-12900H, 20 threads) is much faster per core than the Jetson's.
+
+**How I resolved them.**
+1. A small measuring program (`scripts/cpu_profile.py`) samples every program once per second for 90 s. It groups the programs by what they do and by where they run on the real robot: **robot**, **laptop**, or **simulation only**.
+2. I measured two situations: **map building** (exploring, SLAM, camera furniture map) and **navigation** (tour with a walking person and the detector). I also measured the simulation's speed in each.
+3. For the real robot, I scaled the measured load up by the simulation's slow-down (÷ 0.43 or ÷ 0.37). This is a rough upper estimate, because not all work grows with the data rate.
+
+**Result.**
+
+| | Measured in the simulation | Estimated at real speed |
+|---|---|---|
+| **Robot side**, map building | 2.4 laptop cores, 0.6 GB | about **5.5 laptop cores** |
+| **Robot side**, navigation | 1.7 laptop cores, 0.35 GB | about **4.5 laptop cores** |
+| **Laptop side**, map building | 2.0 cores, 0.5 GB | about 4.6 cores |
+| **Laptop side**, navigation | 0.9 cores, 0.45 GB | about 2.5 cores |
+| Simulation only (Gazebo) | 4–5 cores, 1.5 GB | – (not on the robot) |
+
+- **The biggest parts on the robot side:**
+  - Nav2 (0.8–1.2 cores in the simulation; the controller and the costmaps);
+  - the camera processing (0.5–0.6 cores);
+  - the drivers with the wheel odometry (0.3–0.4 cores).
+- **Map building (slam_toolbox) is cheap:** 0.15 cores.
+- **Memory is not a problem:** under 1 GB on each side. The Jetson has 8–16 GB.
+- **The laptop is fine:** even the estimate at real speed uses less than a quarter of its 20 threads.
+- **The Jetson may be too slow.** It has 6–8 cores, and each is roughly 2–3 times slower than a laptop core (a rule of thumb, not measured). The estimate of 4.5–5.5 laptop cores would then fill **9–16 Jetson cores**. That is more than it has. On top of that comes the camera driver on the robot, which this test did not include.
+- **Meaning for the thesis:** this is an estimate, not a measurement on the robot, but it shows where the risk is. If the real robot is overloaded, position updates arrive late. That is exactly the kind of fault seen in the simulation as F-06. Ways to lower the load, if needed:
+  - no camera in Nav2's obstacle map (`CAMERA_COSTMAP=false`);
+  - fewer camera pictures per second;
+  - a lighter Nav2 controller.
+
+  The first job on the real robot is to measure its real load (with the Jetson's own tool `tegrastats`).
+
+![CPU load per part of the system](images/cpu_load.png)
+*Figure 4.43: CPU load of each part of the system, measured in the simulation (100 = one laptop core fully busy). Blue: runs on the robot. Orange: runs on the laptop. Grey: simulation only.*
+
+### Step 4.44: On the real robot, no data arrived outside the containers (19 November 2026)
+
+**Task.** Start the robot stack on the real ROSbot XL with `rosbot.sh` and receive its data on the laptop.
+
+**Challenges faced.**
+1. The containers started and the lidar was spinning, but **no data arrived outside the containers**: neither on the laptop nor on the Jetson itself. The pre-flight check failed on every line.
+
+**How I resolved them.**
+1. **Cause.** ROS 2's default network layer (Fast DDS) sends data between programs on the same computer through **shared memory**, not over the network. Each Docker container has its own private shared memory. Programs outside can see that a topic exists, but its messages stay inside the container. My old robot project starts the containers without the two settings that prevent this. Husarion's own robot set-up has them (I found them in their example files):
+   - `ipc: host`: all containers share one memory space;
+   - a "UDP only" Fast DDS profile: data always goes over the network, which works across machines.
+2. **Fix.** Our add-on file `robot/compose.slamroma.yaml` now gives these settings to every robot container: driver, micro-ROS, lidar and Nav2. The camera container (`robot/compose.camera.yaml`) gets them too. `ROS_DOMAIN_ID` comes from `robot/robot.env` and is used on both the robot and the laptop, so both are always on the same "channel". My old project's files stay unchanged.
+3. **Tests on the laptop:**
+   - the combined settings files are valid, and all 5 containers get the new settings;
+   - a program using the "UDP only" profile was received by a normal ROS 2 program.
+
+**Result.** The fix is ready, but **not yet tested on the robot** (the laptop was not on the robot's network). Next time in the lab:
+1. `TARGET=robot ./rosbot.sh stop`
+2. `TARGET=robot ./rosbot.sh map` (this copies the new settings to the robot and restarts the containers)
+3. `TARGET=robot ./rosbot.sh check`
+
+### Step 4.45: Matching the laptop's network settings to the robot's working ones (29 November 2026)
+
+**Task.** I collected the settings I really use with the ROSbot XL: the list of Docker services the robot always runs, its settings file, its change log, and the network settings with which I can see the robot's data (`dds_settings.txt`). I compared them with what my start script uses.
+
+**Challenges faced.**
+1. Most things already matched: the same robot services (driver, micro-ROS, lidar, Nav2), the same filtered laser topic, the same MPPI controller, no topic name prefix, and SLAM chosen by my script. One thing was different: my working settings tell Fast DDS to use **only the network (UDP)**, never shared memory. My script set this rule only inside the robot's containers, not on the laptop.
+
+**How I resolved them.**
+1. My settings file `robot/robot.env` now uses the same rule on the laptop (`FASTDDS_BUILTIN_TRANSPORTS=UDPv4`). It also clears two older settings that could override it. Inside the robot's containers I kept the "UDP only" profile file from Step 4.44. The robot's software images are from February 2024, and their Fast DDS may be too old to understand the new setting. The error message for "no connection to the robot" now also prints this setting.
+2. Test on the laptop: with the new settings, a test program's messages were received by a normal ROS 2 listener (Fast DDS 2.6.12 on the laptop understands the setting).
+
+**Result.** The laptop now uses the same network settings that work with the robot. This is still **not tested on the robot itself** (F-31).
+
 ---
 
 ## 5. What I found out, and what is still open
@@ -970,6 +1278,12 @@ That gap explains cause C. When the robot is stuck, the wheels say "moving" and 
 | F-23 | 4.33 | Tour crashed reading the true position | Gazebo's model number "[332]" was read as a position | Read only lines with three numbers | Fixed |
 | F-24 | 4.33 | Robot stuck near the lab stools, 3–4 m lost, all goals timed out | Probably: 3 cm stool bases too low for the sensors, wheel slip, and frozen position updates (F-06) | Not yet: controlled experiment, then the health monitor and visual odometry (Chapter 5) | Open |
 | F-25 | 4.34 | Laser-only simulation of the ROSbot XL did not start | The robot's launch accepts only fixed set-up names; "lidar" is not one of them | Laser-only set-up is now "custom" in its own folder (`robot_config_lidar`) | Fixed |
+| F-26 | 4.35 | Tour reported ~6.5 m localization error at every goal | Tour started by hand without the room's placement point, so Gazebo's "true" position was shifted | Tour now looks up the placement point itself | Fixed |
+| F-27 | 4.36 | One walking person reported as 4 moving objects | Each time the person leaves the view and comes back, the detector starts a new track; old tracks stay listed | Not yet: match a returning track to the old one (same path, recent) | Open |
+| F-28 | 4.36 | RViz windows stayed open after "stop" | The windows wait for Enter after their program ends; stop did not close them | Stop now closes these windows too | Fixed |
+| F-29 | 4.38 | Second office map came out bent (top part turned, walls doubled); 74% vs 87% of walls within 5 cm | Probably the map program lost track of the robot's turning and did not correct it when coming back to a known place | Redo gave a straight map again (86% within 5 cm); cause still unknown (1 bent map in 4 runs). Every map is now scored before use | Open |
+| F-30 | 4.41 | 5 false "new object" reports with the best-scoring office map | Parts of real furniture (plant, chair, fridge, desk) were not in the map's camera layer, so they look new | Not yet: check the furniture layer of each map too; count a report only when seen often enough | Open |
+| F-31 | 4.44 | Real robot: lidar spinning, but no data outside the containers | Fast DDS used shared memory inside each container; the old stack has no `ipc: host` and no UDP-only profile | Both added to all robot containers via our add-on files (same as Husarion's own set-up); same `ROS_DOMAIN_ID` on robot and laptop; 29 Nov 2026 (4.45): laptop also UDP only, as in my working robot settings | Fixed, not yet tested on the robot |
 
 ---
 

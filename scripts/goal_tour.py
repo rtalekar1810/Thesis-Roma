@@ -40,6 +40,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from screenshot import grab  # noqa: E402
 
 WORLD = os.environ.get("ROSBOT_WORLD_NAME", "lab")
+if "ROSBOT_SPAWN_X" not in os.environ and WORLD in ("lab", "office"):
+    # not started from full_test.sh: ask rosbot.sh for this room's spawn point (else the "true" pose is shifted)
+    _info = subprocess.run(["bash", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rosbot.sh"),
+                            "worldinfo"], env={**os.environ, "WORLD": WORLD}, capture_output=True, text=True).stdout
+    os.environ.update(re.findall(r"(ROSBOT_SPAWN_[XY])=([-\d.]+)", _info))
 SPAWN = (float(os.environ.get("ROSBOT_SPAWN_X", 0)), float(os.environ.get("ROSBOT_SPAWN_Y", 0)))
 TOURS = {  # (name, x, y) in the learned-map frame
     "lab": [("storage room", 0.5, 4.8), ("desk corner", 7.0, 4.4),

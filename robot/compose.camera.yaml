@@ -8,6 +8,12 @@ services:
     image: slam-roma-camera:humble
     restart: unless-stopped
     network_mode: host
+    ipc: host                      # same network settings as the robot containers (compose.slamroma.yaml)
+    environment:
+      - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+      - FASTRTPS_DEFAULT_PROFILES_FILE=/slam-roma/robot/dds-config-udp.xml
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
+      - ROS_LOCALHOST_ONLY=0
     privileged: true
     devices:
       - /dev/bus/usb:/dev/bus/usb
