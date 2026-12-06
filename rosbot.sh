@@ -49,6 +49,9 @@ die() { echo -e "\e[1;31m[rosbot] $*\e[0m" >&2; exit 1; }
 
 # Target: TARGET=sim (default, Gazebo simulation) or TARGET=robot (the real ROSbot XL, see robot/README.md)
 TARGET=${TARGET:-sim}
+# Localization on a saved map: amcl (particle filter, default) or ekf (scripts/ekf_localizer.py, for comparison)
+LOCALIZER=${LOCALIZER:-amcl}
+case "$LOCALIZER" in amcl|ekf) ;; *) die "Unknown LOCALIZER='$LOCALIZER' (use amcl or ekf)" ;; esac
 case "$TARGET" in
   sim)   SIM_TIME=true ;;
   robot) SIM_TIME=false ;;
@@ -121,7 +124,7 @@ stop_all() {
     scan_to_scan_filter_chain ros2_control_node 2>/dev/null || true
   pkill -9 -f "/opt/ros/humble/lib/(ros_gz_bridge|controller_manager|laser_filters)/" 2>/dev/null || true
   pkill -9 -f "rosbot_ws/install/.*/lib/" 2>/dev/null || true
-  pkill -9 -f "scripts/(frontier_explorer|new_object_detector|obstacles|depth_obstacles|furniture_mapper).py" 2>/dev/null || true
+  pkill -9 -f "scripts/(frontier_explorer|new_object_detector|obstacles|depth_obstacles|furniture_mapper|ekf_localizer).py" 2>/dev/null || true
   # the windows opened by open_term wait for Enter after their program ends: close them too
   pkill -f "\[exited\] press Enter to close" 2>/dev/null || true
   ros2 daemon stop >/dev/null 2>&1 || true
@@ -227,11 +230,23 @@ cmd_nav() {
       log "uses the lidar only (re-run '$0 map' with the camera to get furniture in the map)."
     fi
   fi
+  local PARAMS=$NAV2_PARAMS
+  if [ "$LOCALIZER" = ekf ]; then
+    # EKF instead of AMCL: AMCL keeps running but no longer publishes map -> odom (tf_broadcast: false);
+    # scripts/ekf_localizer.py publishes it. Everything else (map, Nav2, costmaps) stays the same.
+    PARAMS=$LOG_DIR/nav2_params_ekf.yaml; mkdir -p "$LOG_DIR"
+    sed 's/^\( *\)tf_broadcast: true/\1tf_broadcast: false/' "$NAV2_PARAMS" > "$PARAMS"
+    grep -q "tf_broadcast: false" "$PARAMS" || die "could not switch off AMCL's tf_broadcast in $PARAMS"
+  fi
   start_sim
-  log "Launching Nav2 on $(basename "$MAP")..."
+  log "Launching Nav2 on $(basename "$MAP") (localization: $LOCALIZER)..."
   open_term nav2 "2: Nav2 (learned map)" \
-    "ros2 launch nav2_bringup bringup_launch.py use_sim_time:=$SIM_TIME map:=$MAP params_file:=$NAV2_PARAMS"
+    "ros2 launch nav2_bringup bringup_launch.py use_sim_time:=$SIM_TIME map:=$MAP params_file:=$PARAMS"
   wait_for "AMCL active" 90 lifecycle_active /amcl
+  if [ "$LOCALIZER" = ekf ]; then
+    open_term ekf "EKF localizer" "USE_SIM_TIME=$SIM_TIME $PY $DIR/scripts/ekf_localizer.py"
+    sleep 3
+  fi
   open_term rviz "3: RViz2" "rviz2 -d $RVIZ_CFG --ros-args -p use_sim_time:=$SIM_TIME"
   set_initial_pose 0.0 0.0
   wait_for "Nav2 navigation active" 90 lifecycle_active /bt_navigator

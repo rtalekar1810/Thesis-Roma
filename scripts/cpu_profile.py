@@ -24,6 +24,7 @@ GROUPS = [  # (group, where it runs on the real robot, regex on the command line
      r"component_container|nav2_|controller_server|planner_server|bt_navigator|behavior_server|amcl|map_server|"
      r"smoother_server|velocity_smoother|waypoint_follower|lifecycle_manager"),
     ("Camera: depth -> 3D obstacle points", "ROBOT", r"depth_obstacles\.py"),
+    ("EKF localizer (instead of AMCL)", "ROBOT", r"ekf_localizer\.py"),
     ("Camera: 3D furniture mapper", "LAPTOP", r"furniture_mapper\.py"),
     ("New-object detector", "LAPTOP", r"new_object_detector\.py"),
     ("Frontier explorer (mapping only)", "LAPTOP", r"frontier_explorer\.py"),
