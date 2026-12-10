@@ -39,7 +39,7 @@ from tf2_ros import Buffer, TransformListener
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from screenshot import grab  # noqa: E402
 
-WORLD = os.environ.get("ROSBOT_WORLD_NAME", "lab")
+WORLD = os.environ.get("ROSBOT_WORLD_NAME") or os.environ.get("WORLD", "lab")   # set by rosbot.sh, or WORLD=office
 if "ROSBOT_SPAWN_X" not in os.environ and WORLD in ("lab", "office"):
     # not started from full_test.sh: ask rosbot.sh for this room's spawn point (else the "true" pose is shifted)
     _info = subprocess.run(["bash", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rosbot.sh"),

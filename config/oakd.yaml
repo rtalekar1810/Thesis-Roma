@@ -1,0 +1,21 @@
+# Luxonis OAK-D settings for depthai_ros_driver (used by launch/oakd.launch.py).
+# Same depth image as the simulated OAK-D (overlay/.../luxonis_depthai.urdf.xacro):
+# 640x400 @ 15 Hz from the two mono cameras, 16-bit depth in millimetres on /camera/stereo/image_raw.
+/**:
+  ros__parameters:
+    camera:
+      i_pipeline_type: Depth     # stereo depth only: no colour stream (our pipeline does not use it)
+      i_nn_type: none            # no on-camera neural network
+      i_enable_imu: false        # the robot has its own IMU
+      i_enable_ir: true          # OAK-D Pro: IR dot projector, gives texture on blank walls (ignored without one)
+    left:
+      i_resolution: '400P'
+      i_fps: 15.0
+    right:
+      i_resolution: '400P'
+      i_fps: 15.0
+    stereo:
+      i_align_depth: false       # keep depth in the right mono camera's frame (no resampling to the colour camera)
+      i_subpixel: true           # 1/8 px disparity steps: about 1.5 cm error at 2 m instead of 12 cm
+      i_extended_disp: false     # min range 0.35 m (true: 0.2 m but slower)
+      i_lr_check: true           # drop pixels where left->right and right->left matching disagree

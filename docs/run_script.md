@@ -26,7 +26,7 @@ Nothing else is needed: the robot, the sensors and the rooms are all simulated.
 |---|---|
 | **Husarion ROSbot XL** with its **Nvidia Jetson Orin NX** computer | The robot and its on-board computer |
 | **RPLIDAR A2M12** laser scanner (with its USB adapter) | Localization and mapping |
-| **Intel RealSense D435** depth camera, on a **USB 3** cable and port | 3D obstacles and the furniture map (USB 2 is too slow) |
+| **Luxonis OAK-D** stereo depth camera (or Intel RealSense D435), on a **USB 3** cable and port | 3D obstacles and the furniture map (USB 2 is too slow) |
 | Charged robot **battery** and the charger | The robot runs on battery |
 | **Emergency stop** within reach | Stops the motors immediately |
 | The **laptop** above | Runs the viewer, the furniture map and the object detector, and saves maps |
@@ -58,7 +58,7 @@ Optional switches, written in front of any command:
 | Switch | Meaning |
 |---|---|
 | `WORLD=husarion` / `office` | Which simulated room |
-| `CAMERA=realsense` / `none` | With the 3D camera (default) or laser only |
+| `CAMERA=oakd` / `realsense` / `none` | With the OAK-D (default), the RealSense D435, or laser only |
 | `ROBOT_MODEL=rosbot_xl` / `rosbot` | The real robot's model (default), or the old smaller robot (to repeat earlier results) |
 
 ### On the real robot

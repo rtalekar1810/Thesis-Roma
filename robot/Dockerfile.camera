@@ -1,4 +1,4 @@
-# RealSense D435 driver + scripts/depth_obstacles.py, built ON the robot (Jetson, arm64).
+# Camera drivers (Luxonis OAK-D and RealSense D435) + scripts/depth_obstacles.py, built ON the robot (Jetson, arm64).
 # The slam-roma folder is mounted at /slam-roma at run time (robot/compose.camera.yaml),
 # so script changes only need 'rosbot.sh sync', not a rebuild.
 FROM ros:humble-ros-base
@@ -15,6 +15,7 @@ RUN rm -f /etc/apt/sources.list.d/ros2*.list /etc/apt/sources.list.d/ros2*.sourc
     echo "deb [signed-by=/usr/share/keyrings/ros-archive-keyring.gpg] http://packages.ros.org/ros2/ubuntu $(. /etc/os-release && echo $UBUNTU_CODENAME) main" \
       > /etc/apt/sources.list.d/ros2.list && \
     apt-get update && apt-get install -y --no-install-recommends \
+      ros-humble-depthai-ros-driver \
       ros-humble-realsense2-camera \
       ros-humble-tf2-ros-py \
       python3-numpy && \

@@ -13,7 +13,7 @@ This page explains how to run it **on the real robot in a real room**. For the s
 | Item | Why |
 |---|---|
 | **Husarion ROSbot XL** with its Jetson computer, charged battery | The robot |
-| **RPLIDAR A2M12** laser on top, **RealSense D435** camera on a **USB 3** (blue) port | The sensors |
+| **RPLIDAR A2M12** laser on top, **Luxonis OAK-D** camera (or RealSense D435 with `CAMERA=realsense`) on a **USB 3** (blue) port | The sensors |
 | **Emergency stop** in reach at all times | Stops the motors at once |
 | **Laptop** with Ubuntu 22.04 + **ROS 2 Humble** (`ros-humble-desktop`, `ros-humble-navigation2`, `ros-humble-teleop-twist-keyboard`) | Runs the viewer (RViz), the furniture map, the object detector and the start script |
 | The **Wi-Fi network the robot is on** (in the lab: 192.168.10.x) | Laptop and robot talk over it |

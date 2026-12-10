@@ -19,7 +19,7 @@ set -eo pipefail
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$DIR"
 export TARGET=robot
-export CAMERA=${CAMERA:-realsense}
+export CAMERA=${CAMERA:-oakd}
 NAV_ONLY=0; [ "${1:-}" = "--nav-only" ] && NAV_ONLY=1
 MAPS=$DIR/maps/robot
 RS="./rosbot.sh"

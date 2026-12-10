@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a 3D furniture map from the RealSense while SLAM runs, and project it to 2D.
+"""Build a 3D furniture map from the depth camera while SLAM runs, and project it to 2D.
 
 The lidar map only contains what crosses the lidar's 13 cm slice: a table is 4 dots, a desk
 is 2 side panels, an office chair is 1 dot. This node keeps a 3D voxel grid (log-odds,

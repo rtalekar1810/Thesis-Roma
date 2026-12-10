@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Detect objects that are NOT in the learned map (Phase 2).
 
-Compares each laser scan (and, with --camera, the RealSense points from depth_obstacles.py)
+Compares each laser scan (and, with --camera, the depth-camera points from depth_obstacles.py)
 with the static map from Phase 1. Laser points that
 fall far from any mapped obstacle belong to something new. Those points are
 clustered into objects, tracked over time and classified as STATIC (e.g. a chair
 that was placed) or MOVING (e.g. a person walking).
 
-With --camera the RealSense points between 3 cm and 1 m high are added to the laser points,
+With --camera the depth-camera points between 3 cm and 1 m high are added to the laser points,
 so objects the 13 cm lidar slice misses (low boxes, chair seats, table tops) are detected too.
 Use it with the merged lidar+furniture map, otherwise known desks would look "new".
 
@@ -116,7 +116,7 @@ class NewObjectDetector(Node):
         self.create_subscription(OccupancyGrid, "/map", self.on_map, map_qos)
         self.create_subscription(LaserScan, "/scan_filtered", self.on_scan, qos_profile_sensor_data)
         self.use_camera = use_camera
-        self.cam = None  # (time, Nx2 map-frame points) of the latest RealSense frame
+        self.cam = None  # (time, Nx2 map-frame points) of the latest camera frame
         self.cam_hist = []  # cell keys of the last 3 camera frames
         if use_camera:
             self.create_subscription(PointCloud2, "/camera/points", self.on_scan, 5)
@@ -131,7 +131,7 @@ class NewObjectDetector(Node):
         os.makedirs(out_dir, exist_ok=True)
         self.out_file = os.path.abspath(os.path.join(out_dir, "new_objects.json"))
         self.create_timer(3.0, self.write_summary)
-        self.get_logger().info("Waiting for /map (learned map) ..." + (" [lidar + RealSense]" if use_camera else " [lidar]"))
+        self.get_logger().info("Waiting for /map (learned map) ..." + (" [lidar + camera]" if use_camera else " [lidar]"))
 
     def on_map(self, msg):
         info = msg.info
@@ -193,7 +193,7 @@ class NewObjectDetector(Node):
         self.publish(scan.header.stamp)
 
     def process_cloud(self, msg, tf):
-        """RealSense points (base_link) -> map-frame xy, kept until the next scan fuses them."""
+        """Camera points (base_link) -> map-frame xy, kept until the next scan fuses them."""
         pts = np.frombuffer(msg.data, np.float32).reshape(-1, 3)
         pts = pts[(pts[:, 2] >= CAM_MIN_H) & (pts[:, 2] <= CAM_MAX_H)
                   & (np.hypot(pts[:, 0], pts[:, 1]) <= CAM_MAX_RANGE)]
@@ -354,7 +354,7 @@ class NewObjectDetector(Node):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--camera", action="store_true", help="also use RealSense points (/camera/points)")
+    ap.add_argument("--camera", action="store_true", help="also use the depth-camera points (/camera/points)")
     args, ros_args = ap.parse_known_args()
     rclpy.init(args=ros_args)
     node = NewObjectDetector(use_camera=args.camera)

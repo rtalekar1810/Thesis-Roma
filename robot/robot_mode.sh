@@ -5,7 +5,7 @@
 # Laptop  <-- Wi-Fi -->  robot (Jetson)
 #   RViz, teleop,          Husarion stack (rosbotxl-full-version-main, unchanged): driver, lidar, Nav2 + SLAM/AMCL
 #   furniture mapper,      + robot/compose.slamroma.yaml: our Nav2 settings and map folder
-#   new-object detector,   + robot/compose.camera.yaml:  RealSense + depth_obstacles.py (CAMERA=realsense)
+#   new-object detector,   + robot/compose.camera.yaml:  OAK-D or RealSense + depth_obstacles.py (CAMERA=oakd|realsense)
 #   explorer, map saving
 
 # shellcheck disable=SC1091
@@ -33,10 +33,10 @@ robot_sync() {  # copy the code the robot needs (not docs/results/simulation map
 robot_compose() {  # <SLAM True|False> <nav2 params file> <docker compose arguments...>
   local slam=$1 params=$2; shift 2
   local files='-f compose.yaml -f "$SR/robot/compose.slamroma.yaml"'
-  [ "$CAMERA" = realsense ] && files="$files"' -f "$SR/robot/compose.camera.yaml"'
+  [ "$CAMERA" != none ] && files="$files"' -f "$SR/robot/compose.camera.yaml"'
   ssh_robot "set -e; SR=\$HOME/$ROBOT_SLAM_DIR; cd \$HOME/$ROBOT_STACK_DIR; \
     export SLAM=$slam SLAM_ROMA_DIR=\$SR NAV2_ROBOT_PARAMS=$params ROS_DOMAIN_ID=$ROS_DOMAIN_ID \
-           CAM_X=$CAM_X CAM_Y=$CAM_Y CAM_Z=$CAM_Z CAM_PITCH=$CAM_PITCH; \
+           CAMERA=$CAMERA CAM_X=$CAM_X CAM_Y=$CAM_Y CAM_Z=$CAM_Z CAM_PITCH=$CAM_PITCH; \
     docker compose $files $*"
 }
 
@@ -46,10 +46,10 @@ robot_up() {  # map | nav
   local slam=False params=nav2_params_robot_lidar.yaml
   if [ "$1" = map ]; then
     slam=True   # mapping: lidar-only costmaps (F-06); the camera builds the furniture map
-  elif [ "$CAMERA" = realsense ] && [ "$CAMERA_COSTMAP" = true ]; then
+  elif [ "$CAMERA" != none ] && [ "$CAMERA_COSTMAP" = true ]; then
     params=nav2_params_robot.yaml
   fi
-  if [ "$CAMERA" = realsense ] && [ "$CAM_MEASURED" != true ]; then
+  if [ "$CAMERA" != none ] && [ "$CAM_MEASURED" != true ]; then
     log "\e[1;33mWARNING: the camera position in robot/robot.env is not measured yet (CAM_MEASURED=false).\e[0m"
     log "\e[1;33m         Camera obstacles will be in the wrong place until CAM_X/Y/Z/PITCH are measured.\e[0m"
   fi
@@ -82,7 +82,7 @@ robot_wait_data() {
   robot_ros_link
   wait_for "robot laser (/scan_filtered)" 120 timeout 5 ros2 topic echo /scan_filtered --once --field header
   wait_for "robot odometry TF (odom -> base_link)" 60 tf_ok odom base_link
-  if [ "$CAMERA" = realsense ]; then
+  if [ "$CAMERA" != none ]; then
     wait_for "camera point clouds (/camera/points)" 180 timeout 5 ros2 topic echo /camera/points --once --field width
   fi
 }
@@ -93,7 +93,7 @@ robot_map() {
   robot_up map
   robot_wait_data
   wait_for "SLAM map -> odom TF" 120 tf_ok map odom
-  if [ "$CAMERA" = realsense ]; then
+  if [ "$CAMERA" != none ]; then
     open_term furniture "3D furniture mapper (robot)" \
       "$PY $DIR/scripts/furniture_mapper.py --ros-args -p use_sim_time:=false -p save_path:=${MAP_BASE}_furniture -p autosave_s:=30.0"
   fi
@@ -116,8 +116,8 @@ robot_save() {
   mkdir -p "$ROBOT_MAP_DIR"
   ros2 run nav2_map_server map_saver_cli -f "$MAP_BASE" --ros-args -p use_sim_time:=false || die "map saving failed"
   local chosen=$MAP_BASE.yaml
-  if [ "$CAMERA" = realsense ]; then
-    log "Saving the RealSense furniture map..."
+  if [ "$CAMERA" != none ]; then
+    log "Saving the camera furniture map..."
     ros2 service call /furniture_mapper/save std_srvs/srv/Trigger | grep -E "message|success" || true
     if [ -f "${MAP_BASE}_furniture.yaml" ]; then
       $PY "$DIR/scripts/merge_maps.py" "$MAP_BASE.yaml" "${MAP_BASE}_furniture.yaml" "${MAP_BASE}_combined" && chosen=${MAP_BASE}_combined.yaml
@@ -136,7 +136,7 @@ robot_nav() {
   wait_for "AMCL active" 120 lifecycle_active /amcl
   wait_for "Nav2 active" 120 lifecycle_active /bt_navigator
   open_term rviz "RViz2 (robot)" "rviz2 -d $RVIZ_CFG --ros-args -p use_sim_time:=false"
-  local DET_ARGS=""; [ "$CAMERA" = realsense ] && DET_ARGS="--camera"
+  local DET_ARGS=""; [ "$CAMERA" != none ] && DET_ARGS="--camera"
   open_term detector "New-object detector (robot)" "USE_SIM_TIME=false python3 $DIR/scripts/new_object_detector.py $DET_ARGS"
   if [ -f "$ROBOT_MAP_DIR/marks.json" ]; then
     log "Ready. Put the robot on the 'start' tape mark, then: TARGET=robot $0 initpose"
@@ -169,7 +169,7 @@ robot_dispatch() {
     initpose) shift; USE_SIM_TIME=false python3 "$DIR/scripts/robot_marks.py" initpose "${1:-start}" --file "$ROBOT_MAP_DIR/marks.json" ;;
     teleop) open_term teleop "Teleop ROBOT (i/j/l/, move, k stop, shift = sideways)" \
               "ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -p speed:=0.2 -p turn:=0.5" ;;
-    check)  $PY "$DIR/scripts/robot_check.py" $([ "$CAMERA" = realsense ] && echo --camera) ;;
+    check)  $PY "$DIR/scripts/robot_check.py" $([ "$CAMERA" != none ] && echo --camera) ;;
     sync)   robot_reachable; robot_sync ;;
     up)     shift; robot_up "${1:-nav}" ;;
     down|stop) robot_stop; log "Done." ;;

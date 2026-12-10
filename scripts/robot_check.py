@@ -80,7 +80,7 @@ class Check(Node):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--camera", action="store_true", help="also check the RealSense clouds and camera TF")
+    ap.add_argument("--camera", action="store_true", help="also check the camera clouds and camera TF")
     ap.add_argument("--seconds", type=float, default=6.0)
     args = ap.parse_args()
     rclpy.init()

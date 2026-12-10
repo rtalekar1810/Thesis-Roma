@@ -1,5 +1,5 @@
-# RealSense D435 + depth_obstacles.py on the robot (see launch/robot_camera.launch.py).
-# Used together with compose.slamroma.yaml when CAMERA=realsense.
+# Camera driver (CAMERA=oakd: Luxonis OAK-D, CAMERA=realsense: D435) + depth_obstacles.py on the robot
+# (see launch/robot_camera.launch.py). Used together with compose.slamroma.yaml when CAMERA is not none.
 services:
   slam_roma_camera:
     build:
@@ -21,5 +21,5 @@ services:
       - ${SLAM_ROMA_DIR:?set SLAM_ROMA_DIR}:/slam-roma:ro
     command: >
       bash -lc "source /opt/ros/humble/setup.bash &&
-      ros2 launch /slam-roma/launch/robot_camera.launch.py
+      ros2 launch /slam-roma/launch/robot_camera.launch.py camera:=${CAMERA:-oakd}
       x:=${CAM_X:-0.17} y:=${CAM_Y:-0.0} z:=${CAM_Z:-0.10} pitch:=${CAM_PITCH:-0.21}"

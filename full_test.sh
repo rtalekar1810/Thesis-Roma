@@ -19,7 +19,7 @@ set -eo pipefail
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$DIR"
 export WORLD=${1:-lab}
-export CAMERA=${CAMERA:-realsense}
+export CAMERA=${CAMERA:-oakd}
 export ROBOT_MODEL=${ROBOT_MODEL:-rosbot_xl}
 case "$WORLD" in lab|office) ;; *) echo "Use: ./full_test.sh [lab|office]"; exit 1 ;; esac
 
@@ -41,7 +41,7 @@ fi
 ./rosbot.sh map
 echo "Exploring ... (the 'Frontier explorer' window shows progress; this takes 5-15 minutes)"
 for i in $(seq 1 360); do                            # up to 30 min
-  if [ "$CAMERA" = realsense ]; then [ -f "${MAP_BASE}_combined.yaml" ] && break
+  if [ "$CAMERA" != none ]; then [ -f "${MAP_BASE}_combined.yaml" ] && break
   else [ -f "${MAP_BASE}.yaml" ] && break; fi
   sleep 5
 done

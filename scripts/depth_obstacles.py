@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RealSense depth image -> obstacle point clouds (works with the Gazebo D435 and a real D435).
+"""Depth image -> obstacle point clouds (Luxonis OAK-D or RealSense D435, in Gazebo or real).
 
 A 2D lidar only sees one slice (13 cm high on the ROSbot), so table tops, chair seats and
 anything lower than the lidar are invisible to it. This node turns the depth image into 3D
@@ -14,9 +14,10 @@ points, expresses them in base_link (z = height above the floor) and splits them
 
 All clouds: sensor_msgs/PointCloud2, x/y/z float32, frame base_link, stamp = depth image stamp.
 
-Real camera:   ros2 launch ~/slam-roma/launch/realsense_d435.launch.py   then
-               python3 depth_obstacles.py --ros-args -p use_sim_time:=false -p min_height:=0.05
-Depth images may be 32FC1 (metres, Gazebo) or 16UC1 (millimetres, realsense2_camera).
+Input topics (parameters depth_topic / info_topic, set by rosbot.sh and launch/robot_camera.launch.py):
+  OAK-D:  /camera/stereo/image_raw, /camera/stereo/camera_info   (min_range 0.35)
+  D435:   /camera/depth/image_rect_raw, /camera/depth/camera_info (min_range 0.28, the defaults)
+Depth images may be 32FC1 (metres, Gazebo) or 16UC1 (millimetres, depthai_ros_driver / realsense2_camera).
 """
 import os
 
@@ -71,7 +72,7 @@ class DepthObstacles(Node):
         self.info_topic = P("info_topic", "/camera/depth/camera_info").value
         self.base_frame = P("base_frame", "base_link").value
         self.stride = P("stride", 0).value             # use every Nth pixel; 0 = auto (~320 columns)
-        self.min_range = P("min_range", 0.28).value    # D435 minimum depth
+        self.min_range = P("min_range", 0.28).value    # camera minimum depth (D435 0.28, OAK-D 0.35)
         self.max_range = P("max_range", 3.0).value     # depth error grows ~ range^2; trust 3 m
         self.min_h = P("min_height", 0.03).value       # below this = floor (real camera: 0.05)
         self.nav_max_h = P("nav_max_height", 0.40).value
