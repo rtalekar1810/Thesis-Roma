@@ -64,6 +64,25 @@ def voxel_downsample(pts, size):
     return pts[idx]
 
 
+def flying_pixels(d, ratio, min_jump):
+    """Boolean mask of 'flying' pixels in a depth image d (NaN = no depth).
+
+    A pixel is flying when it differs by more than max(ratio * depth, min_jump) from both its left and
+    right neighbour, or from both its upper and lower neighbour. A missing neighbour counts as a jump,
+    so single valid pixels inside a hole are removed too. A real edge pixel only jumps on one side.
+    """
+    t = np.maximum(ratio * d, min_jump)
+    pad = np.pad(d, 1, mode="edge")  # image border: compare with itself (no jump)
+    c = pad[1:-1, 1:-1]
+
+    def jump(nb):  # NaN neighbour -> True (comparison with NaN is False, so test it explicitly)
+        return np.isnan(nb) | (np.abs(c - nb) > t)
+
+    horiz = jump(pad[1:-1, :-2]) & jump(pad[1:-1, 2:])
+    vert = jump(pad[:-2, 1:-1]) & jump(pad[2:, 1:-1])
+    return np.isfinite(d) & (horiz | vert)
+
+
 class DepthObstacles(Node):
     def __init__(self):
         super().__init__("depth_obstacles")
@@ -80,6 +99,13 @@ class DepthObstacles(Node):
         self.voxel = P("voxel", 0.04).value            # downsampling for the published clouds
         self.rate = P("rate", 10.0).value              # max processed frames per second
         self.depth_scale = P("depth_scale", 0.001).value  # for 16UC1 images (mm)
+        # Flying-pixel filter (real cameras): at an object's edge the D435 often returns depths between
+        # the object and the wall behind it; those points hang in the air and become speckles in the map.
+        # A pixel is dropped when its depth jumps by more than edge_ratio * depth to BOTH neighbours in a row
+        # or BOTH in a column (a true edge pixel jumps on one side only). 0 = off.
+        self.edge_ratio = P("edge_ratio", 0.08).value
+        self.edge_min = P("edge_min_jump", 0.05).value  # m, never call a jump smaller than this an edge
+        self.dropped = 0
 
         self.K = None
         self.rays = None
@@ -103,8 +129,10 @@ class DepthObstacles(Node):
 
     def report(self):
         if self.frames:
-            self.get_logger().info(f"{self.frames / 10.0:.1f} depth frames/s processed")
+            self.get_logger().info(f"{self.frames / 10.0:.1f} depth frames/s processed, "
+                                   f"{self.dropped / self.frames:.0f} flying pixels dropped per frame")
         self.frames = 0
+        self.dropped = 0
 
     def camera_to_base(self, frame):
         if self.cam_tf is None:
@@ -144,6 +172,10 @@ class DepthObstacles(Node):
             self.rays = np.dstack([(u - cx) / fx, (v - cy) / fy, np.ones_like(u, float)]).astype(np.float32)
 
         ok = np.isfinite(d) & (d >= self.min_range) & (d <= self.max_range)
+        if self.edge_ratio > 0:
+            fly = flying_pixels(np.where(ok, d, np.nan), self.edge_ratio, self.edge_min)
+            self.dropped += int(fly.sum())
+            ok &= ~fly
         p_cam = self.rays[ok] * d[ok][:, None]
         R, t = tf
         p = p_cam @ R.T + t  # base_link; z = height above floor

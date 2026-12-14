@@ -1537,6 +1537,38 @@ The research paper now has the method (Sections 3.5 and 3.6, Figures 8 and 9), t
 
 ---
 
+### Step 4.54: First map on the real robot, and cleaning up the real camera's noise (14 December 2026)
+
+**What I wanted:** draw a map of the lab with the real ROSbot XL and get the furniture map from the RealSense camera as well, as in the simulation.
+
+**What I changed first:**
+
+- **Camera:** the robot's own Husarion stack now runs the RealSense D435 driver. Our camera container only runs `depth_obstacles.py` on its depth image (`/realsense/d435/depth/...`).
+- **No screen:** I start everything over SSH on the Jetson, where no windows can open. So I added a `DISPLAY_OFF` switch to `rosbot.sh`. It switches on by itself without a screen: RViz is skipped, and every other program runs in the background with its output in `results/logs/<name>.log`.
+
+**What happened:** the laser map came out fine, but the furniture map stayed empty (F-48). The furniture mapper needs to know where the camera sits on the robot. It looked the camera up under the fixed name `camera_depth_optical_frame`, which came from our old camera launch file. The Husarion driver uses a different name, so the lookup failed and the mapper silently skipped every picture. I made it search for any frame whose name ends in `depth_optical_frame` and print which one it uses. After that, saving gave a laser map of 5.7 m × 9.7 m and a furniture map built from 340 camera pictures.
+
+**The next problem: noise.** The camera added 7.95 m² of obstacles, five times what the laser saw, and much of it was speckle (F-49). The simulated camera has perfect depth. The real D435 has two kinds of noise the simulation never showed:
+
+- **"Flying pixels":** at the edge of an object, the camera returns depths between the object and the wall behind it. Those points float in the air and become black dots in the map.
+- **Single scattered points:** a lone point is drawn as a small obstacle.
+
+**What I built:**
+
+1. **Flying-pixel filter** in `depth_obstacles.py`. Let $d$ be a pixel's depth and $t = \max(0.08\,d,\ 5\text{ cm})$. A pixel is dropped when its depth differs by more than $t$ from **both** its left and right neighbour, or from **both** its upper and lower neighbour. A real edge pixel jumps on one side only (object on one side, wall on the other), so it survives. A floating in-between pixel jumps on both sides. The threshold grows with depth because the camera's error does. A sloping floor seen from 30 cm height changes by at most about 5% of its depth between neighbouring pixels, so 8% leaves the floor alone. A pixel with no valid neighbours on one side counts as a jump, so single points inside holes are removed too.
+2. **Blob cleanup** in `furniture_mapper.py`. After the 3D voxels are flattened to the 2D map, groups of fewer than 4 touching occupied cells (0.01 m²) are left out. Real furniture covers more, and thin legs are already in the laser map. The 3D evidence itself is kept, so a removed dot comes back if it grows into a real object.
+
+**How I tested it:**
+
+| Test | Result |
+|---|---|
+| Synthetic depth image (box at 1 m, wall at 2.5 m, sloping floor, flying pixels on both box edges, one lonely point) | 230 of 241 flying pixels removed, 0 good pixels removed, both box edges kept |
+| The same image with D435-like noise (σ = 1 cm × depth²) | 231 of 241 removed; 0.38% of good pixels dropped (random noisy pixels, harmless) |
+| Speed | 1.3 ms per depth image |
+| Blob cleanup on the saved simulation furniture maps | office: 109 of 6152 cells removed (1.8%); lab: 19 of 5829 (0.3%). The clean simulated maps barely change, so real furniture is not removed |
+
+The real test, re-mapping the lab with both filters, is still to be done.
+
 ## 5. What I found out, and what is still open
 
 ### Findings
@@ -1674,6 +1706,8 @@ That gap explains cause C. When the robot is stuck, the wheels say "moving" and 
 | F-45 | 4.53 | ORB recording stopped itself after a few seconds, twice | `rosbot.sh stop_all` runs `pkill -f` with a pattern containing `orb_relocalizer.py`, which matched my own command line | Run the recording from a saved script file | Fixed |
 | F-46 | 4.53 | No colour camera calibration (`camera_info`) arrived | The bridge translated `camera/camera_info`, but Gazebo publishes `rgb/camera_info` | Added the topic to the bridge; fallback calibration from the 69° field of view | Fixed |
 | F-47 | 4.53 | Only ~23 ORB features per image and 2 keyframes per tour | Plain grey floor in the lower half of the tilted camera image; posters hung too high | Posters lowered to 0.25–0.95 m, floor texture added: ~266 features, 53 keyframes | Fixed |
+| F-48 | 4.54 | Real robot: laser map fine, furniture map empty | The mapper looked for the camera under a fixed name from our old launch file; the Husarion RealSense driver uses another, so every picture was silently skipped | The mapper finds any `*depth_optical_frame` and logs which; warns every 10 s if none | Fixed (340 frames mapped) |
+| F-49 | 4.54 | Real camera map full of speckles (7.95 m² of obstacles, 5× the laser's) | Real D435 noise the simulation lacks: flying pixels at object edges, scattered single points; the camera's own smoothing filters are probably off in the Husarion driver | Flying-pixel filter in `depth_obstacles.py`, blob cleanup (< 4 cells) in `furniture_mapper.py` | Built and tested on synthetic data; re-mapping on the robot open |
 
 ---
 

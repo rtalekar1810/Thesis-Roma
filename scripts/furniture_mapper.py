@@ -65,6 +65,30 @@ def save_pgm_map(path_base, occ, free, res, ox, oy):
                 f"origin: [{ox:.3f}, {oy:.3f}, 0]\nnegate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.25\n")
 
 
+def remove_small_blobs(occ, min_cells):
+    """Drop 8-connected groups of occupied cells smaller than min_cells (isolated speckles)."""
+    if min_cells <= 1:
+        return occ
+    out = occ.copy()
+    todo = set(zip(*np.nonzero(occ)))
+    while todo:
+        start = todo.pop()
+        blob, stack = [start], [start]
+        while stack:
+            y, x = stack.pop()
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    nb = (y + dy, x + dx)
+                    if nb in todo:
+                        todo.remove(nb)
+                        blob.append(nb)
+                        stack.append(nb)
+        if len(blob) < min_cells:
+            ys, xs = zip(*blob)
+            out[list(ys), list(xs)] = False
+    return out
+
+
 class FurnitureMapper(Node):
     def __init__(self):
         super().__init__("furniture_mapper")
@@ -78,6 +102,9 @@ class FurnitureMapper(Node):
         self.camera_frame = P("camera_frame", "camera_depth_optical_frame").value
         self.save_path = P("save_path", "").value
         autosave = P("autosave_s", 0.0).value
+        # Blob cleanup: occupied areas smaller than this many cells (5 cm each) are treated as noise
+        # and left out of the 2D map. Real furniture covers more; thin legs are in the laser map anyway.
+        self.min_blob = P("min_blob_cells", 4).value
 
         self.n = int(size / self.res)
         self.nz = int(math.ceil((self.max_h - self.min_h) / self.res))
@@ -184,7 +211,7 @@ class FurnitureMapper(Node):
 
     # ---------- output ----------
     def grid2d(self):
-        occ = (self.lo > OCC_T).any(axis=2)
+        occ = remove_small_blobs((self.lo > OCC_T).any(axis=2), self.min_blob)
         free = self.seen & ~occ
         return occ, free
 
