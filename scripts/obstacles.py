@@ -5,11 +5,16 @@ Coordinates are in the LEARNED MAP frame (the SLAM map from Phase 1, whose origi
 is where the robot spawned). They are converted to Gazebo world coordinates here.
 
   obstacles.py add                     spawn the preset scene (chairs, cabinet, bin)
+  obstacles.py add-random --seed 3 [--n 6] [--map maps/xl/office_map_combined.yaml]
+                                       spawn the preset's object kinds at random free places on the map
+                                       (>= 0.45 m from mapped obstacles, >= 1 m from the start, the tour goals
+                                       and each other); same seed = same scene. Writes results/random_scene.json
   obstacles.py add-at chair 3 -1.5 [yaw_deg]   spawn one object (chair|box|bin|person|table|lowbox)
                                        table: 1.2x0.7 m top on 4 thin legs; lowbox: 10 cm tall
                                        (both nearly invisible to the 13 cm lidar -> RealSense test)
   obstacles.py move [--x 6 --y1 0 --y2 -6 --speed 0.4]
                                        spawn a 'person' walking back and forth (Ctrl+C stops)
+  obstacles.py kidnap 0 0 [yaw_deg]    carry the robot to a map pose (the localizer is NOT told)
   obstacles.py clear                   remove every test object
   obstacles.py list                    list spawned test objects
 """
@@ -148,10 +153,59 @@ def cmd_move(a):
         print("\nstopped (person stays where it is; 'clear' removes it)")
 
 
+TOUR_POINTS = {"office": [(0.0, 0.0), (5.8, 3.0), (6.5, -3.25)],
+               "lab": [(0.0, 0.0), (0.5, 4.8), (7.0, 4.4), (6.1, -0.6)],
+               "husarion_world": [(0.0, 0.0), (9.0, -5.0)]}
+
+
+def cmd_random(a):
+    import json
+    import random
+
+    import numpy as np
+    import yaml
+    from PIL import Image
+    from scipy.ndimage import distance_transform_edt
+    here = os.path.dirname(os.path.abspath(__file__))
+    mp = a.map or os.path.join(here, "..", "maps", "xl", f"{WORLD.replace('_world', '')}_map_combined.yaml")
+    meta = yaml.safe_load(open(mp))
+    img = np.array(Image.open(os.path.join(os.path.dirname(mp), meta["image"])).convert("L"), dtype=float) / 255.0
+    occ_p = (1.0 - img) if not meta.get("negate", 0) else img
+    occ = occ_p > meta.get("occupied_thresh", 0.65)
+    free = occ_p < meta.get("free_thresh", 0.25)
+    res = meta["resolution"]
+    ox, oy = meta["origin"][0], meta["origin"][1]
+    clear = distance_transform_edt(~occ) * res
+    h = img.shape[0]
+    rng = random.Random(a.seed)
+    kinds = [k for k, *_ in PRESET["objects"]]
+    keep = TOUR_POINTS.get(WORLD, [(0.0, 0.0)])
+    placed, tries = [], 0
+    rows, cols = np.nonzero(free & (clear >= 0.45))
+    while len(placed) < a.n and tries < 20000:
+        tries += 1
+        k = rng.randrange(len(rows))
+        x = ox + (cols[k] + 0.5) * res
+        y = oy + (h - 1 - rows[k] + 0.5) * res
+        if any(math.hypot(x - px, y - py) < 1.0 for px, py in keep + [(q[1], q[2]) for q in placed]):
+            continue
+        placed.append((kinds[len(placed) % len(kinds)], round(x, 2), round(y, 2), rng.randrange(0, 360)))
+    for kind, x, y, yaw in placed:
+        spawn(kind, x, y, yaw)
+    out = os.path.join(here, "..", "results", "random_scene.json")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    json.dump(dict(seed=a.seed, map=mp, objects=placed), open(out, "w"), indent=1)
+    print(f"seed {a.seed}: placed {len(placed)} objects -> {out}")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("add")
+    r = sub.add_parser("add-random")
+    r.add_argument("--seed", type=int, required=True)
+    r.add_argument("--n", type=int, default=6)
+    r.add_argument("--map", default=None)
     s = sub.add_parser("add-at")
     s.add_argument("kind", choices=["chair", "box", "bin", "person", "table", "lowbox"])
     s.add_argument("x", type=float)
@@ -163,6 +217,10 @@ def main():
     m.add_argument("--y2", type=float, default=PRESET["move"]["y2"])
     m.add_argument("--speed", type=float, default=0.4)
     m.add_argument("--pause", type=float, default=1.0)
+    k = sub.add_parser("kidnap")
+    k.add_argument("x", type=float)
+    k.add_argument("y", type=float)
+    k.add_argument("yaw", type=float, nargs="?", default=0.0)
     sub.add_parser("clear")
     sub.add_parser("list")
     a = p.parse_args()
@@ -170,6 +228,15 @@ def main():
     if a.cmd == "add":
         for kind, x, y, yaw in PRESET["objects"]:
             spawn(kind, x, y, yaw)
+    elif a.cmd == "add-random":
+        cmd_random(a)
+    elif a.cmd == "kidnap":
+        wx, wy = to_world(a.x, a.y)
+        q = math.radians(a.yaw) / 2
+        ok = ign_service("set_pose", "ignition.msgs.Pose",
+                         f'name: "rosbot" position: {{x: {wx} y: {wy} z: 0.05}} '
+                         f'orientation: {{x: 0 y: 0 z: {math.sin(q)} w: {math.cos(q)}}}', timeout=2000)
+        print(f"kidnap: robot carried to map ({a.x}, {a.y}, {a.yaw} deg): {'ok' if ok else 'FAILED'}")
     elif a.cmd == "add-at":
         spawn(a.kind, a.x, a.y, a.yaw)
     elif a.cmd == "move":

@@ -5,6 +5,12 @@
     lazy: true
     direction: GZ_TO_ROS
 
+  - topic_name: <robot_namespace><component_name>/rgb/camera_info   # slam-roma: where gz publishes the colour camera's info
+    ros_type_name: sensor_msgs/msg/CameraInfo
+    gz_type_name: gz.msgs.CameraInfo
+    lazy: true
+    direction: GZ_TO_ROS
+
   - topic_name: <robot_namespace><component_name>/rgb/color
     ros_type_name: sensor_msgs/msg/Image
     gz_type_name: gz.msgs.Image

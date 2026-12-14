@@ -5,8 +5,9 @@
 # Laptop  <-- Wi-Fi -->  robot (Jetson)
 #   RViz, teleop,          Husarion stack (rosbotxl-full-version-main, unchanged): driver, lidar, Nav2 + SLAM/AMCL
 #   furniture mapper,      + robot/compose.slamroma.yaml: our Nav2 settings and map folder
-#   new-object detector,   + robot/compose.camera.yaml:  OAK-D or RealSense + depth_obstacles.py (CAMERA=oakd|realsense)
-#   explorer, map saving
+#   new-object detector,   + robot/compose.camera.yaml:  depth_obstacles.py on the RealSense D435 depth image
+#   explorer,                (the D435 driver and its position come from the Husarion stack; CAMERA=realsense|none)
+#   map saving
 
 # shellcheck disable=SC1091
 source "$DIR/robot/robot.env"
@@ -35,8 +36,7 @@ robot_compose() {  # <SLAM True|False> <nav2 params file> <docker compose argume
   local files='-f compose.yaml -f "$SR/robot/compose.slamroma.yaml"'
   [ "$CAMERA" != none ] && files="$files"' -f "$SR/robot/compose.camera.yaml"'
   ssh_robot "set -e; SR=\$HOME/$ROBOT_SLAM_DIR; cd \$HOME/$ROBOT_STACK_DIR; \
-    export SLAM=$slam SLAM_ROMA_DIR=\$SR NAV2_ROBOT_PARAMS=$params ROS_DOMAIN_ID=$ROS_DOMAIN_ID \
-           CAMERA=$CAMERA CAM_X=$CAM_X CAM_Y=$CAM_Y CAM_Z=$CAM_Z CAM_PITCH=$CAM_PITCH; \
+    export SLAM=$slam SLAM_ROMA_DIR=\$SR NAV2_ROBOT_PARAMS=$params ROS_DOMAIN_ID=$ROS_DOMAIN_ID; \
     docker compose $files $*"
 }
 
@@ -48,10 +48,6 @@ robot_up() {  # map | nav
     slam=True   # mapping: lidar-only costmaps (F-06); the camera builds the furniture map
   elif [ "$CAMERA" != none ] && [ "$CAMERA_COSTMAP" = true ]; then
     params=nav2_params_robot.yaml
-  fi
-  if [ "$CAMERA" != none ] && [ "$CAM_MEASURED" != true ]; then
-    log "\e[1;33mWARNING: the camera position in robot/robot.env is not measured yet (CAM_MEASURED=false).\e[0m"
-    log "\e[1;33m         Camera obstacles will be in the wrong place until CAM_X/Y/Z/PITCH are measured.\e[0m"
   fi
   log "Starting the robot stack on $ROBOT_HOST (SLAM=$slam, Nav2 settings: $params, camera: $CAMERA)..."
   robot_compose "$slam" "$params" down --remove-orphans --timeout 20 || true

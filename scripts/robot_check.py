@@ -6,7 +6,8 @@ Listens for a few seconds and reports PASS / WARN / FAIL for:
   odometry     /odometry/filtered    rate
   TF           odom -> base_link (wheel odometry), map -> odom (SLAM / AMCL: localized?)
   camera       /camera/obstacles, /camera/points (small clouds from depth_obstacles.py), and
-               base_link -> camera_depth_optical_frame (where the software thinks the camera is)
+               base_link -> the depth camera frame (read from /realsense/d435/depth/camera_info;
+               the RealSense driver and its position come from the robot's Husarion stack)
   clocks       age of each message on arrival. On the real robot the laptop and the Jetson have
                separate clocks; if they differ by more than ~0.2 s, TF lookups between them fail.
   Nav2         lifecycle state of bt_navigator / amcl
@@ -28,7 +29,7 @@ from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import LaserScan, PointCloud2
+from sensor_msgs.msg import CameraInfo, LaserScan, PointCloud2
 from tf2_ros import Buffer, TransformListener
 
 GREEN, YELLOW, RED, END = "\033[32m", "\033[33m", "\033[31m", "\033[0m"
@@ -48,6 +49,9 @@ class Check(Node):
         if camera:
             self.sub("/camera/obstacles", PointCloud2, 5)
             self.sub("/camera/points", PointCloud2, 5)
+            self.cam_frame = None  # small message (no image), safe over Wi-Fi
+            self.create_subscription(CameraInfo, "/realsense/d435/depth/camera_info",
+                                     lambda m: setattr(self, "cam_frame", m.header.frame_id), qos_profile_sensor_data)
 
     def sub(self, topic, mtype, qos):
         self.stats[topic] = []
@@ -125,18 +129,21 @@ def main():
     add("PASS" if t else "WARN", "TF map -> odom",
         "present (SLAM or AMCL is localizing)" if t else "missing: start SLAM, or set '2D Pose Estimate' in RViz for AMCL")
     if args.camera:
-        t = node.tf("base_link", "camera_depth_optical_frame")
+        cam_frame = node.cam_frame or "camera_depth_optical_frame"
+        if node.cam_frame is None:
+            add("FAIL", "RealSense camera_info", "no /realsense/d435/depth/camera_info: RealSense driver not running?")
+        t = node.tf("base_link", cam_frame)
         if t:
             q = t.rotation
             # optical frame: z forward. Its forward axis in base_link = third column of R.
             fx = 2 * (q.x * q.z + q.w * q.y)
             fz = 1 - 2 * (q.x * q.x + q.y * q.y)
             tilt = math.degrees(math.atan2(-fz, fx))
-            add("PASS", "TF base_link -> camera",
+            add("PASS", f"TF base_link -> {cam_frame}",
                 f"camera at x={t.translation.x:.2f} y={t.translation.y:.2f} z={t.translation.z:.2f} m, "
                 f"looking {tilt:.0f} deg down (compare with your measurement)")
         else:
-            add("FAIL", "TF base_link -> camera", "missing: camera container not running or no camera position")
+            add("FAIL", f"TF base_link -> {cam_frame}", "missing: the robot model in the Husarion stack does not place the camera")
 
     for name in ("bt_navigator", "amcl"):
         state = node.lifecycle(name)

@@ -1,0 +1,380 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{mathptmx}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{microtype,booktabs,tabularx,enumitem,titlesec,fancyhdr,xcolor}
+\usepackage[hidelinks]{hyperref}
+\setlength{\parindent}{0pt}\setlength{\parskip}{4pt}
+\titleformat{\section}{\large\bfseries}{}{0pt}{}[\vspace{-6pt}\rule{\textwidth}{0.4pt}]
+\titlespacing*{\section}{0pt}{16pt}{8pt}
+\titleformat{\subsection}{\normalsize\bfseries}{}{0pt}{}
+\titlespacing*{\subsection}{0pt}{10pt}{2pt}
+\setlist[itemize]{leftmargin=1.4em,itemsep=0pt,topsep=2pt,parsep=0pt}
+\newcommand{\hrs}[1]{\hfill\textit{#1\,h}}
+\pagestyle{fancy}\fancyhf{}
+\fancyhead[L]{\small Bachelor thesis -- Work logs}
+\fancyhead[R]{\small 15 October -- 11 December 2026}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Work Logs}\\[6pt]
+{\large Bachelor Thesis}\\[4pt]
+{\itshape Improving ROS\,2/Nav2 Localization Robustness in Dynamic and Changing Indoor Environments}\\[10pt]
+Roma Talekar\\[2pt]
+15 October -- 11 December 2026 \quad\textperiodcentered\quad 41 working days
+\end{center}
+\vspace{4pt}\rule{\textwidth}{0.8pt}
+\section*{What the project is about}
+A robot first drives through a room and draws a map. Later the room changes: chairs move, boxes appear, people walk by. My thesis asks whether the robot still knows \textbf{where it is} on its map when the room no longer matches it, and how to make that more reliable.
+
+All tests ran in a \textbf{simulator}, where the robot's true position is always known. The real robot is a Husarion ROSbot~XL.
+\section*{Terms used}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Term} & \textbf{Meaning}\\
+\midrule
+
+Simulator (Gazebo) & A 3D computer program with a virtual robot in a virtual room. The robot's true position is always known, so errors can be measured exactly.\\[2pt]
+Viewer (RViz) & Shows what the robot believes: its map, what its sensors see, and where it thinks it is.\\[2pt]
+Navigation software (Nav2) & Give it a goal and it plans a path and drives the robot there.\\[2pt]
+Map drawing (slam\_toolbox) & Draws the map of a room while the robot drives through it.\\[2pt]
+Laser scanner & A spinning sensor that measures distances in one flat slice around the robot, about 16 cm above the floor.\\[2pt]
+Depth camera & A camera that also measures how far away everything is, so it sees in 3D.\\[2pt]
+Localization & Working out where the robot is on its map. This is the topic of the thesis.\\[2pt]
+AMCL & The standard localization method. It keeps hundreds of guesses and keeps the ones that fit the laser best. Robust, but not very precise.\\[2pt]
+EKF / UKF & Localization methods I wrote myself. They keep one best guess and are more precise, but can't recover once they are wrong.\\[2pt]
+Hybrid & My combination of both that switches when the robot seems lost.\\[2pt]
+Wrong start & The robot is told it starts somewhere it is not, as if someone gave it the wrong position.\\[2pt]
+Kidnapped robot & The robot is picked up and carried somewhere else while it is running. Everything it believed is suddenly wrong.\\[2pt]
+ORB features / ORB-SLAM & ORB features are small recognisable corners in a camera picture. ORB-SLAM is a well-known method that uses them to recognise places.\\[2pt]
+Error & The distance between where the robot thinks it is and where it really is.\\[2pt]
+\bottomrule
+\end{tabularx}
+\section*{15 October -- 16 October}
+\subsection*{Thursday 15 October \textmd{--} Installing the robot software}
+Before anything else I needed the basic robot software on my laptop. I installed ROS 2, the standard robot framework, and tested it with two small demo programs that send messages to each other. They worked, so the base was ready.
+\begin{itemize}
+\item Install ROS 2 (version Humble) on the laptop\hrs{3}
+\item Test it with two demo programs that talk to each other\hrs{2}
+\item Install the Python maths and plotting libraries\hrs{2}
+\item Set up the project folder and my work log\hrs{1}
+\end{itemize}
+\subsection*{Friday 16 October \textmd{--} Installing the simulator and the navigation software}
+Next I needed a virtual world and the software that lets a robot find its way. I installed the Gazebo simulator, the navigation software Nav2 and the map-drawing program slam\_toolbox. An empty virtual world opened without problems.
+\begin{itemize}
+\item Install the Gazebo simulator and its link to ROS 2\hrs{3}
+\item Install Nav2 (navigation) and slam\_toolbox (map drawing)\hrs{3}
+\item Test: open an empty virtual world and the RViz viewer\hrs{2}
+\end{itemize}
+\section*{19 October -- 23 October}
+\subsection*{Monday 19 October \textmd{--} Getting the virtual robot}
+Instead of building a robot model myself, I used the robot maker Husarion's own software. I downloaded and compiled it, and the virtual ROSbot appeared in the simulator.
+\begin{itemize}
+\item Prepare a workspace for the robot software\hrs{2}
+\item Download Husarion's robot packages and their dependencies\hrs{3}
+\item Compile them\hrs{2}
+\item Test: the virtual robot appears in the simulator\hrs{1}
+\end{itemize}
+\subsection*{Tuesday 20 October \textmd{--} First drive in the simulator}
+I followed Husarion's guide to make the robot drive by itself. It failed in four places: a missing start file, a wrongly named robot part, a crashing viewer, and the robot not knowing where it started. After fixing each one, the robot drove and the viewer showed what it saw.
+\begin{itemize}
+\item Start the robot, the navigation software and the viewer\hrs{2}
+\item Fix a wrongly named robot part in the navigation settings\hrs{2}
+\item Fix the viewer crashing when started from my code editor\hrs{2}
+\item Tell the robot its starting position so it knows where it is\hrs{2}
+\end{itemize}
+\subsection*{Wednesday 21 October \textmd{--} One command to start everything}
+Starting four programs by hand every time was slow, and the laptop kept freezing. I found the simulator was using almost four processor cores, so I started it differently and wrote one script that starts everything in the right order.
+\begin{itemize}
+\item Find out why the laptop froze (the simulator used about 4 processor cores)\hrs{2}
+\item Write one start script that starts every program in order and waits for each\hrs{4}
+\item Fix a script setting that clashed with the robot software\hrs{1}
+\item Write it up in my log with a screenshot\hrs{1}
+\end{itemize}
+\subsection*{Thursday 22 October \textmd{--} Understanding how the robot knows where it is}
+Before testing how robust localization is, I wanted to understand how it works. I watched the robot's position guesses in the viewer, then fixed three navigation settings that were wrong. After that the robot drove to any point I gave it.
+\begin{itemize}
+\item Watch the robot's position guesses in the viewer\hrs{2}
+\item Add a command that sends the robot to a point\hrs{2}
+\item Fix three navigation settings (wrong sensor names, too small an obstacle area)\hrs{3}
+\item Test several goals and write it up\hrs{1}
+\end{itemize}
+\subsection*{Friday 23 October \textmd{--} Letting the robot explore by itself}
+A real robot in a new building has to explore on its own, so I wrote a program that sends it towards the edges of the unknown area. It explored the whole test room and drew a map.
+\begin{itemize}
+\item Write an exploration program: drive to the edge of what is known, repeat\hrs{5}
+\item Set up the map-drawing program and commands to draw and save a map\hrs{2}
+\item Test it in the first test room\hrs{1}
+\end{itemize}
+\section*{26 October -- 30 October}
+\subsection*{Monday 26 October \textmd{--} Noticing new objects}
+To test a changing room, I needed objects that are not on the map and a way for the robot to notice them. I wrote a detector that compares what the laser sees with the map, and a script that places chairs, a cabinet, a bin and a walking person. At first the detector found nothing, because the robot's position arrived too late; a short wait fixed it.
+\begin{itemize}
+\item Write a detector: laser points that are not on the map become `new objects', moving ones are marked `moving'\hrs{4}
+\item Fix: the detector threw away every scan because the position arrived late\hrs{1}
+\item Write a script that places test objects and a walking person in the simulator\hrs{3}
+\end{itemize}
+\subsection*{Tuesday 27 October \textmd{--} First full test: learn the map, then change the room}
+This was my first full test in two phases: first the robot learns the map, then the room is changed and the robot drives through it. It mapped the room in about 6 minutes, reached its goal and found all 4 objects. The ready-made map from Husarion was 2 m off, so I decided the robot always learns its own map.
+\begin{itemize}
+\item Phase 1: the robot maps the room by itself (about 6 minutes)\hrs{2}
+\item Notice the ready-made map is 2 m off; always use the robot's own map\hrs{1}
+\item Phase 2: add objects and a person, drive to a goal and back, check what was found\hrs{3}
+\item Write it up with pictures of the map and the room\hrs{2}
+\end{itemize}
+\subsection*{Wednesday 28 October \textmd{--} Building a realistic office}
+The first room was too simple, so I built a realistic office with desks, chairs, a meeting room and a kitchen. I also wrote a program that scores a learned map against the true room, so I could measure map quality instead of judging by eye.
+\begin{itemize}
+\item Build a virtual office: open-plan desks, chairs, meeting room, manager's office, kitchen\hrs{5}
+\item Write a program that compares the robot's map with the true room and gives a score\hrs{3}
+\end{itemize}
+\subsection*{Thursday 29 October \textmd{--} Testing in the office}
+I repeated the two-phase test in the office. The detector made several mistakes, such as reporting old furniture as new, so I tuned it. Afterwards the robot made 8 of 8 trips, but I noticed that desk tops and chair seats were missing from its map.
+\begin{itemize}
+\item Map the office (6.6 minutes); 99\% of walls correct\hrs{2}
+\item Fix detector mistakes: old furniture reported as new, one chair reported many times\hrs{3}
+\item Make the robot update its position more often\hrs{2}
+\item Result: 8 of 8 trips; write it up\hrs{1}
+\end{itemize}
+\subsection*{Friday 30 October \textmd{--} How much furniture does the laser miss?}
+I suspected the laser misses most furniture, because it only sees one flat slice about 16 cm above the floor. I changed the scoring to check everything the robot could bump into. Only 26\% of the furniture was in the map, so I decided to add a 3D camera.
+\begin{itemize}
+\item Change the scoring to check everything from 3 cm to 1 m high\hrs{4}
+\item Result: only 26\% of the furniture is in the laser map; chairs almost 0\%\hrs{2}
+\item Plan how a depth camera could fill the gaps\hrs{2}
+\end{itemize}
+\section*{2 November -- 6 November}
+\subsection*{Monday 2 November \textmd{--} Adding a 3D camera}
+To see what the laser misses, I put a depth camera on the virtual robot. I wrote a program that turns the camera picture into 3D points and removes the floor. The points looked right in the viewer.
+\begin{itemize}
+\item Put a depth camera on the virtual robot\hrs{3}
+\item Write a program that turns the depth picture into 3D points and removes the floor\hrs{4}
+\item Check the 3D points in the viewer\hrs{1}
+\end{itemize}
+\subsection*{Tuesday 3 November \textmd{--} A second map from the camera}
+I wanted a map of what the camera sees, so I wrote a furniture mapper and a script that merges it with the laser map. I also let the navigation avoid what the camera sees.
+\begin{itemize}
+\item Write a furniture mapper: camera points become a furniture map\hrs{4}
+\item Merge the laser map and the furniture map\hrs{2}
+\item Let the navigation avoid what the camera sees\hrs{2}
+\end{itemize}
+\subsection*{Wednesday 4 November \textmd{--} Mapping with the camera, first runs}
+I tried mapping the office with the camera on. The first run crashed, the second never started because old programs were still running, and the third overloaded the processor. I fixed each one and brought the camera program down to 69\% of one processor core.
+\begin{itemize}
+\item Fix a crash in the furniture mapper\hrs{2}
+\item Fix: old programs from earlier tests disturbed new ones; `stop' now closes everything\hrs{3}
+\item Make the camera program much cheaper (from 4 cores to 0.7 of one core)\hrs{2}
+\item Write up the runs\hrs{1}
+\end{itemize}
+\subsection*{Thursday 5 November \textmd{--} Mapping with the camera, more runs}
+The runs still failed, so I tested whether the camera simply sent too much data. Lowering it helped but did not solve it. A run without the camera showed that some delay is normal in the slow simulation, so I made the navigation more patient.
+\begin{itemize}
+\item Reduce the camera picture size and rate to what the real camera will use\hrs{2}
+\item Compare with a run without the camera\hrs{2}
+\item Make the navigation and map drawing more patient with late data\hrs{3}
+\item Check the camera's obstacles one by one: they were real chair bases\hrs{1}
+\end{itemize}
+\subsection*{Friday 6 November \textmd{--} Finding the pattern}
+After more runs I found the pattern: the navigation stopped getting position updates, but only when camera points were in its obstacle map. I also saw the navigation report `arrived' while the robot stood still, so I decided to always check against the true position. With a workaround, the whole office was mapped in 6.5 minutes.
+\begin{itemize}
+\item Fix: a second simulator was still running in the background\hrs{2}
+\item Decide: every trip is checked against the robot's true position, not the software's `arrived'\hrs{2}
+\item Find the pattern behind the failures and use a workaround while mapping\hrs{2}
+\item Successful run: the whole office mapped in 6.5 minutes\hrs{2}
+\end{itemize}
+\section*{9 November -- 13 November}
+\subsection*{Monday 9 November \textmd{--} Does the camera make the map better?}
+Now I could measure the effect of the camera. With the camera, the furniture in the map rose from 26\% to 73\%. In the first driving test the camera found a low box the laser cannot see, but it also reported 55 `objects' that were really just the floor. When the robot brakes it tips forward slightly, so the camera sees the floor a few centimetres higher than it is and mistakes it for small objects. I fixed this by ignoring anything lower than 6 cm or further than 2 m away, and anything seen in only one camera picture.
+\begin{itemize}
+\item Score the combined map: furniture rises from 26\% to 73\%\hrs{3}
+\item Driving test with 6 new objects and a walking person\hrs{3}
+\item Stop the floor being reported as objects (55 false reports): ignore anything lower than 6 cm or further than 2 m\hrs{2}
+\end{itemize}
+\subsection*{Tuesday 10 November \textmd{--} When the robot gets lost}
+I wanted to see what happens when the robot meets something it cannot see. With the laser only, it got stuck on a 10 cm box, its wheels kept spinning, and it believed it had moved 4.5 m. With the camera on, its error stayed under 10 cm. This is the core problem of my thesis.
+\begin{itemize}
+\item Test with the camera: the robot was once 9.3 m off after getting stuck\hrs{2}
+\item Test with the laser only: stuck on a low box, its position estimate drifts 4.5 m\hrs{2}
+\item Same test with the camera: error stays under 10 cm\hrs{2}
+\item Write up the day and take the missing screenshots\hrs{2}
+\end{itemize}
+\subsection*{Wednesday 11 November \textmd{--} Preparing for the real robot}
+I wanted to test on the real robot too, so I checked an older project that already used it. The real robot is a bigger model with a different laser. I added one switch so the same scripts can run in the simulator or on the real robot.
+\begin{itemize}
+\item Take pictures of the virtual test rooms\hrs{1}
+\item Study the older real-robot project: which robot, computer and laser it uses\hrs{3}
+\item Make my programs work with the real robot's clock\hrs{2}
+\item One switch: simulator or real robot\hrs{2}
+\end{itemize}
+\subsection*{Thursday 12 November \textmd{--} Files for the real robot}
+A real robot needs extra care: limited Wi-Fi and safety. I set it up so the camera is processed on the robot and only small data goes over Wi-Fi, and the robot is driven by hand at walking speed while mapping. Every robot command first checks the connection.
+\begin{itemize}
+\item Prepare the camera software that runs on the robot itself\hrs{3}
+\item Only small amounts of data go over Wi-Fi\hrs{1}
+\item Robot commands: drive by hand while mapping, `stop' stops the motors\hrs{3}
+\item Clear message when the robot cannot be reached\hrs{1}
+\end{itemize}
+\subsection*{Friday 13 November \textmd{--} A check before every robot test}
+The robot was not available, so I wanted to catch problems in advance. I wrote a pre-flight check that shows PASS, WARN or FAIL for every sensor and checks the two computers' clocks. I also made the virtual robot identical to the real one.
+\begin{itemize}
+\item Write a pre-flight check: PASS / WARN / FAIL for each sensor and the clocks\hrs{3}
+\item Make the virtual robot match the real one (model, wheels, laser)\hrs{3}
+\item Note where the sensors sit on the real robot (still to be measured)\hrs{2}
+\end{itemize}
+\section*{16 November -- 20 November}
+\subsection*{Monday 16 November \textmd{--} One command for the whole test}
+Every test step was still started by hand. I wrote one script that runs the whole test: draw the map, score it, add objects and a person, drive a tour and write a report. I also built a second room, a lab.
+\begin{itemize}
+\item Write a `how to run' guide\hrs{2}
+\item Build a second virtual room: a lab\hrs{2}
+\item One script for the whole test, ending with a report\hrs{3}
+\item The tour now checks the robot's true position after every goal\hrs{1}
+\end{itemize}
+\subsection*{Tuesday 17 November \textmd{--} First full test in the lab}
+The first full test in the lab showed what still breaks. Small bugs stopped it (wrong picture format, wrong room in the scoring, a bad position reading), and I fixed them. In the third run the robot got lost next to the lab stools.
+\begin{itemize}
+\item Fix: the test stopped because of a picture format\hrs{2}
+\item Fix: the map was scored against the wrong room\hrs{2}
+\item Fix: the tour read the robot's position wrongly\hrs{2}
+\item Third run: robot lost next to the stools; noted as an open problem\hrs{2}
+\end{itemize}
+\subsection*{Wednesday 18 November \textmd{--} Real-robot tools, new objects and a walking person}
+A real robot has no simulator to tell its true position, so I designed tape crosses on the floor as reference points. In the simulator I then tested a new office map: all 6 objects were found, and the walking person was recognised as moving. One person sometimes shows up as several people, which is still open.
+\begin{itemize}
+\item Tape crosses on the floor as true positions for the real robot; a guided test script\hrs{2}
+\item New office map: all 6 new objects found\hrs{2}
+\item Walking person, robot standing and driving: recognised as moving\hrs{2}
+\item Save the code in version control; write a guide for the real robot\hrs{2}
+\end{itemize}
+\subsection*{Thursday 19 November \textmd{--} A bent map, computing power, and a network problem}
+I drew the office map again and it came out bent, so I learned that every map must be checked before use. The fourth map was the best so far (93\% of walls within 5 cm). I measured how much computing power the system needs. On the real robot no data reached the laptop, because of a network setting inside the robot's software containers.
+\begin{itemize}
+\item New map came out bent; keep the good one; fourth map is the best
+\item Object and person tests with the best map
+\item Measure processor and memory use of every program
+\item Real robot: find why no data reaches the laptop
+\item Worked in the lab with Emma
+\end{itemize}
+\subsection*{Friday 20 November \textmd{--} Fixing the robot's network}
+I wanted the network fix to reach every part of the robot's software. I applied it to all parts and tested the start, map and check commands from the laptop.
+\begin{itemize}
+\item Apply the network setting to every part of the robot software\hrs{3}
+\item Test the robot commands from the laptop\hrs{3}
+\item Write the steps into the robot guide\hrs{2}
+\end{itemize}
+\section*{23 November -- 26 November}
+\subsection*{Monday 23 November \textmd{--} Organising the maps and making pictures as proof}
+I had several office maps and wanted every test to use the same checked one, so I saved each in its own folder. My results also needed pictures to be convincing, so I made maps of the detected objects, plots of the tracked person and a chart of computing power.
+\begin{itemize}
+\item Save each map in its own folder; all tests use the same checked map
+\item Pictures comparing the bent and the good map
+\item Maps and screenshots of the detected objects
+\item Plots of the walking person and a chart of computing power
+\item Worked in the lab with Emma
+\end{itemize}
+\subsection*{Tuesday 24 November \textmd{--} Comparing the robot's network with mine}
+The robot's network still didn't match my laptop, so I collected the robot's real setup and compared it with mine. Only one network setting differed. I tested it on the laptop with two small programs, and the messages arrived.
+\begin{itemize}
+\item Collect the robot's real software setup and compare it line by line\hrs{3}
+\item Find the one network setting that differs\hrs{1}
+\item Test the setting on the laptop with two small programs\hrs{3}
+\item Check that no older setting overrides it\hrs{1}
+\end{itemize}
+\subsection*{Wednesday 25 November \textmd{--} Network fix finished}
+I finished the network fix, removed two old settings that could override it, and checked the robot side and the pre-flight check. It is ready for the next day with the real robot.
+\begin{itemize}
+\item Final network setting on the laptop; remove two old conflicting settings\hrs{3}
+\item Check the robot's own settings and the pre-flight check\hrs{2}
+\item Update the robot guide\hrs{2}
+\item Save everything in version control\hrs{1}
+\end{itemize}
+\subsection*{Thursday 26 November \textmd{--} The camera on the real robot}
+I spent most of the day in the lab with Emma. The robot's camera gave us trouble, so I prepared a backup plan with a different camera. In the end the original camera worked, so the robot keeps the Intel RealSense.
+\begin{itemize}
+\item Tried the Intel RealSense camera on the real robot: it was not working
+\item Wrote code for a Luxonis OAK-D camera as a replacement and tested it in the simulator
+\item Before installing the OAK-D, tried the RealSense once more: it worked
+\end{itemize}
+\section*{30 November -- 4 December}
+\subsection*{Monday 30 November \textmd{--} Testing the backup camera in the simulator}
+I tested the OAK-D backup code in the simulator, so it is ready if the RealSense fails again. All 6 objects were found with no false alarms, but once the robot got wedged between a plant pot and a wall.
+\begin{itemize}
+\item Test the OAK-D backup code in the simulator: 6 of 6 objects found, no false alarms
+\item Fix: the test drove to the lab's goals inside the office
+\item The robot got wedged next to a plant; repeat the test from a fresh start
+\item Save everything in version control
+\item Worked in the lab with Emma
+\end{itemize}
+\subsection*{Tuesday 1 December \textmd{--} Clearer error messages}
+Long test runs sometimes failed silently when one program didn't start. I added clear error messages and checks, and tested them with deliberate failures.
+\begin{itemize}
+\item Clear error messages and checks when a program fails to start\hrs{4}
+\item Test with deliberate failures (missing map, simulator not starting)\hrs{2}
+\item Automatic restart when a test drive does not start properly\hrs{2}
+\end{itemize}
+\subsection*{Wednesday 2 December \textmd{--} My own localization method (EKF)}
+The standard method (AMCL) is robust but not very precise, so I thought a Kalman filter that matches the laser to the map could do better. I wrote one: it predicts the movement from the wheels, corrects it with the laser, and ignores laser matches that are implausible.
+\begin{itemize}
+\item Prediction: move the position estimate with the wheel movement\hrs{3}
+\item Correction: shift the laser scan around until it fits the map best\hrs{3}
+\item Ignore implausible matches; give the result to the navigation\hrs{2}
+\end{itemize}
+\subsection*{Thursday 3 December \textmd{--} Measuring the error during a drive}
+To compare methods fairly I needed the error over the whole drive, not only at the goals. I wrote a logger that records where the robot thinks it is and where it really is, and made my method selectable with one setting.
+\begin{itemize}
+\item Logger: estimated position against true position, during the whole drive
+\item One setting chooses the localization method
+\item Test drives in the office; tune my method
+\item Worked in the lab with Emma
+\end{itemize}
+\subsection*{Friday 4 December \textmd{--} Standard method against my method}
+I compared AMCL with my EKF in four situations: an unchanged room, 6 new objects, a walking person, and a \textbf{wrong start}, where the robot is told it starts 1 m from where it really is. My method was about twice as precise (7 cm against 15 cm). But with the wrong start, only AMCL found its true position again; my method stayed 1.4 m off and didn't notice.
+\begin{itemize}
+\item A script that runs many test drives automatically\hrs{2}
+\item A script that turns the results into tables and plots\hrs{2}
+\item 16 test drives: AMCL against my EKF in four situations\hrs{4}
+\end{itemize}
+\section*{7 December -- 11 December}
+\subsection*{Monday 7 December \textmd{--} Why does my method fail? A third method}
+I wondered whether my method fails because of a mathematical simplification, so I built a version without it (UKF). It gave the same results, including the failed wrong start. So the real problem is that my method keeps only one guess and only searches close to it. I also wrote the scripts that make the figures for my paper.
+\begin{itemize}
+\item Build the UKF version of my method
+\item 8 test drives and the comparison
+\item Scripts that make the paper's figures
+\item Worked in the lab with Emma
+\end{itemize}
+\subsection*{Tuesday 8 December \textmd{--} The lost and the kidnapped robot}
+A robot can be lost in two ways. With a \textbf{wrong start} it is told the wrong starting position. A \textbf{kidnapped robot} is picked up and carried somewhere else while it is running, so everything it believed suddenly becomes wrong. I added both tests, two harder wrong starts (up to 1.5 m off), and a test with new objects placed at random spots, so the results don't depend on one lucky layout.
+\begin{itemize}
+\item Kidnap test: move the robot to another room while it is running\hrs{2}
+\item Two harder wrong-start tests\hrs{2}
+\item Place test objects at random free spots, repeatable with a seed\hrs{2}
+\item Measure how long it takes to find the true position again\hrs{2}
+\end{itemize}
+\subsection*{Wednesday 9 December \textmd{--} A hybrid: precise, and notices when it is lost}
+Since AMCL is robust and my EKF is precise, I combined them. My EKF drives; AMCL runs alongside as a second opinion. An `am I lost?' check measures how well the laser fits the map. If AMCL's position clearly fits better, three checks in a row, the hybrid switches to it. In a first test it recovered from a 1 m wrong start in about 28 seconds.
+\begin{itemize}
+\item Run both methods side by side\hrs{3}
+\item `Am I lost?' check: how many laser points land on a wall of the map\hrs{3}
+\item Switch rule: change to AMCL only if it clearly fits better several times\hrs{1}
+\item First test: recovered from a wrong start in about 28 s\hrs{1}
+\end{itemize}
+\subsection*{Thursday 10 December \textmd{--} Testing the hybrid: 84 drives}
+I tested AMCL, my EKF and the hybrid in 7 situations, 4 times each. The hybrid kept the precision (about 7 cm), recovered from all 12 wrong starts, and in one run where the robot got stuck and the EKF drifted 9.4 m, it stayed at 7 cm. It also reached the most goals (29 of 36). But no method recovered from the kidnap, because they only look near where they last were.
+\begin{itemize}
+\item 84 test drives: three methods, seven situations, four runs each
+\item Analysis: error, recovery time, goals really reached
+\item Note what still fails: the kidnap, and turning on the spot
+\item Worked in the lab with Emma
+\end{itemize}
+\subsection*{Friday 11 December \textmd{--} Recognising places with the camera (ORB-SLAM idea)}
+To solve the kidnap, the robot must recognise where it is from what it sees, like the well-known ORB-SLAM method does. My plain virtual office had too little to recognise, so I added posters and a patterned floor and stored snapshots of places with their map positions. When lost, the robot now compares its current picture with the snapshots and computes its position. It recovered from 4 of 4 kidnaps within about 10 seconds, and from a wrong start in 6--18 seconds instead of 48--89.
+\begin{itemize}
+\item Office version with posters on the walls and a patterned floor\hrs{2}
+\item Drive once and store snapshots of places with their map positions\hrs{2}
+\item Compare the current picture with the snapshots and compute the position\hrs{2}
+\item 24 test drives, with and without the camera, and analysis\hrs{2}
+\end{itemize}
+\end{document}

@@ -13,7 +13,7 @@ TARGET=robot ./rosbot.sh nav     # real ROSbot XL
 |---|---|
 | The Husarion stack from `rosbotxl-full-version-main`, **unchanged**: robot driver, RPLIDAR A2M12, Nav2 with SLAM or AMCL | RViz (viewer), keyboard driving |
 | + `robot/compose.slamroma.yaml`: Nav2 uses our settings (`config/nav2_params_robot*.yaml`) and our map folder (`maps/robot/`) | furniture mapper, new-object detector, explorer |
-| + `robot/compose.camera.yaml`: camera driver (Luxonis OAK-D by default, or RealSense D435) + `depth_obstacles.py` (raw depth stays on the robot; only small clouds go over Wi-Fi) | map saving, pre-flight check |
+| + `robot/compose.camera.yaml`: `depth_obstacles.py` on the RealSense D435 depth image (`/realsense/d435/depth/*`; the D435 driver runs in the Husarion stack; raw depth stays on the robot, only small clouds go over Wi-Fi) | map saving, pre-flight check |
 
 The two sides talk over the robot's Wi-Fi (ROS 2 finds the robot's topics by itself on the same network).
 
@@ -53,7 +53,10 @@ TARGET=robot ./rosbot.sh goto 0.5 0   # 7. short goals first
 TARGET=robot ./rosbot.sh stop         # stops the laptop programs AND the robot stack
 ```
 
-`CAMERA=none` in front of any command runs everything without the camera (laser only). `CAMERA=realsense` uses a D435 instead of the OAK-D (default `CAMERA=oakd`).
+`CAMERA=none` in front of any command runs everything without the camera (laser only). The default, `CAMERA=realsense`, uses the robot's Intel RealSense D435.
+
+`DISPLAY_OFF=true` in front of any command runs without a screen (for example over SSH on the Jetson): RViz and the Gazebo window are not opened, and every other window runs in the background with its output in `results/logs/<name>.log`. It switches on by itself when there is no screen; `DISPLAY_OFF=false` forces the windows back on.
+
 `CAMERA_COSTMAP=false` keeps the camera for the furniture map and the detector, but not in Nav2's obstacle avoidance.
 
 ## When something goes wrong
@@ -77,7 +80,7 @@ Since Step 4.29 in the thesis log, the simulation (`ROBOT_MODEL=rosbot_xl`, the 
 |---|---|---|
 | Robot | ROSbot XL, mecanum drive controller | ROSbot XL |
 | Laser | RPLIDAR A2M12 (LDR03): 1,600 samples, 12 m | RPLIDAR A2M12 |
-| Camera | OAK-D (or D435) at the position in `robot/robot.env`, 640x400 depth @ 15 Hz | the same camera and position (simulated in `overlay/`) |
+| Camera | RealSense D435 from the Husarion stack, at the position in the robot's own model | the same camera and position (simulated in `overlay/`) |
 | Nav2 + SLAM settings | `config/sim_xl/`, **generated** from the robot's files by `scripts/make_sim_config.py` | `config/nav2_params_robot*.yaml` |
 
 The only deliberate differences, printed on every simulation start: the simulation clock; 60 s instead of 0.25 s tolerance for old position data; and a 10-scan SLAM queue with 30 s of position history (the simulation runs at about 0.6 × real time). Map evaluation (`eval`) and test objects (`obstacles`) only exist in the simulation. On the real robot, check positions with tape marks on the floor.
@@ -86,7 +89,7 @@ The only deliberate differences, printed on every simulation start: the simulati
 
 ## Not tested yet (needs the robot)
 
-- Building `robot/Dockerfile.camera` on the Jetson, and the camera drivers inside it (OAK-D: `depthai_ros_driver`, settings in `config/oakd.yaml`, launch in `launch/oakd.launch.py`).
+- Building `robot/Dockerfile.camera` on the Jetson, and whether the Husarion stack's D435 topics are named `/realsense/d435/depth/image_rect_raw` and `.../camera_info` (check with `ros2 topic list | grep realsense`).
 - Our Nav2 settings inside the Husarion Nav2 1.1.12 container, especially the camera VoxelLayer.
 - Whether problem F-06 from the simulation (Nav2's controller losing position updates with camera clouds in the costmaps) also happens on the real robot. If it does: `CAMERA_COSTMAP=false`.
 - Data rates over the robot's Wi-Fi.

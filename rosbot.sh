@@ -20,17 +20,18 @@
 #
 # Other
 #   WORLD=office ./rosbot.sh eval   score the learned office maps against the true geometry
-#   ./rosbot.sh rviz             (re)open RViz (RVIZ_CFG=config/video.rviz: whole-office view for recordings)
-#   ./rosbot.sh real-camera      start a REAL camera on this computer (launch/oakd.launch.py or realsense_d435.launch.py)
+#   ./rosbot.sh real-camera      start a REAL RealSense D435 (launch/realsense_d435.launch.py)
 #   ./rosbot.sh teleop           keyboard driving window
 #   ./rosbot.sh stop             stop everything
 #
 # Worlds: prefix any command with WORLD=office to use the office (default WORLD=husarion), e.g.
 #   WORLD=office ./rosbot.sh map      WORLD=office ./rosbot.sh nav      WORLD=office ./rosbot.sh obstacles add
 #
-# Camera: CAMERA=oakd (default: Luxonis OAK-D stereo camera, used for costmaps, furniture mapping and
-#   object detection), CAMERA=realsense (Intel RealSense D435, the camera of the runs logged up to
-#   Step 4.45) or CAMERA=none (lidar only, the original setup).
+# Camera: CAMERA=realsense (default: Intel RealSense D435 on the robot, used for costmaps,
+#   furniture mapping and object detection) or CAMERA=none (lidar only, the original setup).
+#
+# Display: DISPLAY_OFF=true (automatic when there is no screen) = no RViz / Gazebo window; all other
+#   windows run in the background, output in results/logs/<name>.log. E.g.  DISPLAY_OFF=true ./rosbot.sh nav
 #
 # Real robot: prefix with TARGET=robot to run on the real ROSbot XL instead of Gazebo, e.g.
 #   TARGET=robot ./rosbot.sh check     TARGET=robot ./rosbot.sh map     TARGET=robot ./rosbot.sh nav
@@ -40,20 +41,21 @@
 
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROS_SETUP=/opt/ros/humble/setup.bash
-WS_SETUP=$HOME/rosbot_ws/install/setup.bash
+WS_SETUP=$HOME/ros2_ws/install/setup.bash
 NAV2_PARAMS=${NAV2_PARAMS:-$DIR/config/nav2_params.yaml}  # override to test other Nav2 configs
 SLAM_PARAMS=$DIR/config/slam_params.yaml
-RVIZ_CFG=${RVIZ_CFG:-$DIR/config/rosbot.rviz}   # RVIZ_CFG=$DIR/config/video.rviz: whole office, for recordings
+RVIZ_CFG=$DIR/config/rosbot.rviz
 LOG_DIR=$DIR/results/logs
+# Display: DISPLAY_OFF=true runs without any screen (e.g. over SSH on the robot's Jetson):
+#   no RViz, no Gazebo window, every other window runs in the background with its output in results/logs/.
+#   Switched on automatically when there is no screen ($DISPLAY empty).
+DISPLAY_OFF=${DISPLAY_OFF:-$([ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && echo true || echo false)}
 
 log() { echo -e "\e[1;32m[rosbot]\e[0m $*"; }
 die() { echo -e "\e[1;31m[rosbot] $*\e[0m" >&2; exit 1; }
 
 # Target: TARGET=sim (default, Gazebo simulation) or TARGET=robot (the real ROSbot XL, see robot/README.md)
 TARGET=${TARGET:-sim}
-# Localization on a saved map: amcl (particle filter, default) or ekf (scripts/ekf_localizer.py, for comparison)
-LOCALIZER=${LOCALIZER:-amcl}
-case "$LOCALIZER" in amcl|ekf) ;; *) die "Unknown LOCALIZER='$LOCALIZER' (use amcl or ekf)" ;; esac
 case "$TARGET" in
   sim)   SIM_TIME=true ;;
   robot) SIM_TIME=false ;;
@@ -74,23 +76,15 @@ case "$WORLD" in
 esac
 export ROSBOT_WORLD_NAME=$WORLD_NAME ROSBOT_SPAWN_X=$SPAWN_X ROSBOT_SPAWN_Y=$SPAWN_Y
 
-# Camera selection: CAMERA=oakd (default), realsense or none
-CAMERA=${CAMERA:-oakd}
+# Camera selection: CAMERA=realsense (default) or CAMERA=none
+CAMERA=${CAMERA:-realsense}
 case "$CAMERA" in
-  oakd|realsense)
-             ROBOT_ARGS="config_dir:=$DIR/robot_config configuration:=custom"  # OAK-D = CAM11, D435 = CAM02
-             # overlay/: Husarion's camera models at 640x400 / 640x480 @ 15 Hz (like the real cameras in
-             # launch/), instead of 1280x720 @ 30 Hz, which floods ROS and starves SLAM in simulation
+  realsense) ROBOT_ARGS="config_dir:=$DIR/robot_config configuration:=custom"  # D435 = CAM02
+             # overlay/: Husarion's D435 model at 640x480 @ 15 Hz (like launch/realsense_d435.launch.py)
+             # instead of 1280x720 @ 30 Hz, which floods ROS and starves SLAM in simulation
              SIM_ENV="export AMENT_PREFIX_PATH=$DIR/overlay:\$AMENT_PREFIX_PATH;" ;;
   none)      ROBOT_ARGS=""; NAV2_PARAMS=$DIR/config/nav2_params_lidar.yaml ;;
-  *) die "Unknown CAMERA='$CAMERA' (use oakd, realsense or none)" ;;
-esac
-# Depth image topics (depth_obstacles.py turns them into /camera/obstacles, /camera/clearing, /camera/points;
-# everything after that is the same for both cameras). Minimum range: OAK-D 0.35 m (400P, no extended
-# disparity), D435 0.28 m.
-case "$CAMERA" in
-  oakd) DEPTH_ARGS="-p depth_topic:=/camera/stereo/image_raw -p info_topic:=/camera/stereo/camera_info -p min_range:=0.35" ;;
-  *)    DEPTH_ARGS="-p depth_topic:=/camera/depth/image_rect_raw -p info_topic:=/camera/depth/camera_info -p min_range:=0.28" ;;
+  *) die "Unknown CAMERA='$CAMERA' (use realsense or none)" ;;
 esac
 # Robot model (simulation): ROBOT_MODEL=rosbot_xl (default) = the real robot: ROSbot XL, RPLIDAR A2M12,
 #   D435 at the position in robot/robot.env, and the real robot's Nav2 + SLAM settings
@@ -101,12 +95,12 @@ ROBOT_MODEL=${ROBOT_MODEL:-rosbot_xl}
 NAV2_MAP_PARAMS=$DIR/config/nav2_params_lidar.yaml   # Nav2 while mapping (lidar-only costmaps)
 case "$ROBOT_MODEL" in
   rosbot_xl)
-    ROBOT_ARGS="config_dir:=$DIR/$([ "$CAMERA" != none ] && echo robot_config || echo robot_config_lidar) configuration:=custom"
-    NAV2_PARAMS=$DIR/config/sim_xl/nav2_params$([ "$CAMERA" != none ] || echo _lidar).yaml
+    ROBOT_ARGS="config_dir:=$DIR/$([ "$CAMERA" = realsense ] && echo robot_config || echo robot_config_lidar) configuration:=custom"
+    NAV2_PARAMS=$DIR/config/sim_xl/nav2_params$([ "$CAMERA" = realsense ] || echo _lidar).yaml
     NAV2_MAP_PARAMS=$DIR/config/sim_xl/nav2_params_lidar.yaml
     SLAM_PARAMS=$DIR/config/sim_xl/slam_params.yaml
     MAP_BASE=$DIR/maps/xl/$(basename "$MAP_BASE"); mkdir -p "$DIR/maps/xl" ;;   # keep the ROSbot maps
-  rosbot) [ "$CAMERA" = oakd ] && die "ROBOT_MODEL=rosbot (the earlier simulation) has only CAMERA=realsense or none" ;;
+  rosbot) ;;
   *) die "Unknown ROBOT_MODEL='$ROBOT_MODEL' (use rosbot_xl or rosbot)" ;;
 esac
 SELF="TARGET=$TARGET ROBOT_MODEL=$ROBOT_MODEL WORLD=$WORLD CAMERA=$CAMERA bash $DIR/rosbot.sh"  # for commands run inside other windows
@@ -134,9 +128,7 @@ stop_all() {
     scan_to_scan_filter_chain ros2_control_node 2>/dev/null || true
   pkill -9 -f "/opt/ros/humble/lib/(ros_gz_bridge|controller_manager|laser_filters)/" 2>/dev/null || true
   pkill -9 -f "rosbot_ws/install/.*/lib/" 2>/dev/null || true
-  pkill -9 -f "scripts/(frontier_explorer|new_object_detector|obstacles|depth_obstacles|furniture_mapper|ekf_localizer).py" 2>/dev/null || true
-  # the windows opened by open_term wait for Enter after their program ends: close them too
-  pkill -f "\[exited\] press Enter to close" 2>/dev/null || true
+  pkill -9 -f "scripts/(frontier_explorer|new_object_detector|obstacles|depth_obstacles|furniture_mapper).py" 2>/dev/null || true
   ros2 daemon stop >/dev/null 2>&1 || true
 }
 
@@ -144,6 +136,16 @@ stop_all() {
 open_term() {
   local name=$1 title=$2 cmd=$3
   mkdir -p "$LOG_DIR"
+  if [ "$DISPLAY_OFF" = true ]; then
+    case "$name" in
+      rviz)   log "Display off: RViz not started (on a computer with a screen and the same ROS network: rviz2 -d config/rosbot.rviz)"; return 0 ;;
+      teleop) log "Display off: keyboard driving runs in this terminal (Ctrl+C to quit)"
+              bash -c "source $ROS_SETUP; source $WS_SETUP 2>/dev/null; $cmd"; return ;;
+    esac
+    setsid nohup bash -c "source $ROS_SETUP; source $WS_SETUP 2>/dev/null; $cmd" >"$LOG_DIR/$name.log" 2>&1 < /dev/null &
+    log "Display off: '$title' runs in the background (output: $LOG_DIR/$name.log)"
+    return 0
+  fi
   gnome-terminal --title="$title" -- bash -c \
     "source $ROS_SETUP; source $WS_SETUP; echo -e '\e[1m== $title ==\e[0m'; ($cmd) 2>&1 | tee $LOG_DIR/$name.log; echo; echo '[exited] press Enter to close'; read"
 }
@@ -170,12 +172,12 @@ start_sim() {
     $PY "$DIR/scripts/make_sim_config.py" || die "make_sim_config.py failed"
   fi
   log "Launching Gazebo simulation (robot: $ROBOT_MODEL, world: $WORLD, camera: $CAMERA)..."
-  open_term sim "1: Gazebo simulation" "$SIM_ENV ros2 launch rosbot_gazebo simulation.launch.py robot_model:=$ROBOT_MODEL $GZ_WORLD_ARG x:=$SPAWN_X y:=$SPAWN_Y rviz:=False $ROBOT_ARGS"
+  open_term sim "1: Gazebo simulation" "$SIM_ENV ros2 launch rosbot_gazebo simulation.launch.py robot_model:=$ROBOT_MODEL $GZ_WORLD_ARG x:=$SPAWN_X y:=$SPAWN_Y rviz:=False $([ "$DISPLAY_OFF" = true ] && echo gz_headless_mode:=True) $ROBOT_ARGS"
   wait_for "/clock (sim running)" 120 timeout 5 ros2 topic echo /clock --once
   wait_for "odom -> base_link TF" 60 tf_ok odom base_link
-  if [ "$CAMERA" != none ]; then
-    open_term depth "Camera ($CAMERA) -> obstacle clouds" "$PY $DIR/scripts/depth_obstacles.py --ros-args -p use_sim_time:=$SIM_TIME $DEPTH_ARGS"
-    wait_for "camera obstacle clouds" 60 timeout 5 ros2 topic echo /camera/points --once --field width
+  if [ "$CAMERA" = realsense ]; then
+    open_term depth "RealSense -> obstacle clouds" "$PY $DIR/scripts/depth_obstacles.py --ros-args -p use_sim_time:=$SIM_TIME"
+    wait_for "RealSense obstacle clouds" 60 timeout 5 ros2 topic echo /camera/points --once --field width
   fi
 }
 
@@ -197,8 +199,8 @@ cmd_map() {
   open_term slam "2: SLAM (slam_toolbox)" \
     "ros2 launch slam_toolbox online_async_launch.py use_sim_time:=$SIM_TIME slam_params_file:=$SLAM_PARAMS"
   wait_for "SLAM map -> odom TF" 60 tf_ok map odom
-  if [ "$CAMERA" != none ]; then
-    log "Launching camera furniture mapper (3D voxels -> ${MAP_BASE}_furniture)..."
+  if [ "$CAMERA" = realsense ]; then
+    log "Launching RealSense furniture mapper (3D voxels -> ${MAP_BASE}_furniture)..."
     open_term furniture "3D furniture mapper" "$PY $DIR/scripts/furniture_mapper.py --ros-args -p use_sim_time:=$SIM_TIME -p save_path:=${MAP_BASE}_furniture -p autosave_s:=30.0"
   fi
   log "Launching Nav2 (navigation only, map comes from SLAM)..."
@@ -215,15 +217,15 @@ cmd_map() {
     log "Starting autonomous frontier exploration..."
     open_term explorer "5: Frontier explorer" "python3 $DIR/scripts/frontier_explorer.py --save $MAP_BASE && $SELF save"
     log "Exploring. When the explorer window says 'Phase 1 done', the map is saved to $MAP_BASE.yaml"
-    [ "$CAMERA" != none ] && log "  ... plus ${MAP_BASE}_furniture.yaml and the merged ${MAP_BASE}_combined.yaml"
+    [ "$CAMERA" = realsense ] && log "  ... plus ${MAP_BASE}_furniture.yaml and the merged ${MAP_BASE}_combined.yaml"
   fi
 }
 
 cmd_save() {
   mkdir -p "$DIR/maps"
   ros2 run nav2_map_server map_saver_cli -f "$MAP_BASE" --ros-args -p use_sim_time:=$SIM_TIME
-  if [ "$CAMERA" != none ]; then
-    log "Saving the camera furniture map..."
+  if [ "$CAMERA" = realsense ]; then
+    log "Saving the RealSense furniture map..."
     ros2 service call /furniture_mapper/save std_srvs/srv/Trigger | grep -E "message|success" || true
     [ -f "${MAP_BASE}_furniture.yaml" ] && $PY "$DIR/scripts/merge_maps.py" "$MAP_BASE.yaml" "${MAP_BASE}_furniture.yaml" "${MAP_BASE}_combined"
   fi
@@ -232,7 +234,7 @@ cmd_save() {
 cmd_nav() {
   [ -f "$MAP_BASE.yaml" ] || die "No learned map at $MAP_BASE.yaml - run '$0 map' first."
   local MAP=$MAP_BASE.yaml DET_ARGS=""
-  if [ "$CAMERA" != none ]; then
+  if [ "$CAMERA" = realsense ]; then
     if [ -f "${MAP_BASE}_combined.yaml" ]; then
       MAP=${MAP_BASE}_combined.yaml; DET_ARGS="--camera"
     else
@@ -240,23 +242,11 @@ cmd_nav() {
       log "uses the lidar only (re-run '$0 map' with the camera to get furniture in the map)."
     fi
   fi
-  local PARAMS=$NAV2_PARAMS
-  if [ "$LOCALIZER" = ekf ]; then
-    # EKF instead of AMCL: AMCL keeps running but no longer publishes map -> odom (tf_broadcast: false);
-    # scripts/ekf_localizer.py publishes it. Everything else (map, Nav2, costmaps) stays the same.
-    PARAMS=$LOG_DIR/nav2_params_ekf.yaml; mkdir -p "$LOG_DIR"
-    sed 's/^\( *\)tf_broadcast: true/\1tf_broadcast: false/' "$NAV2_PARAMS" > "$PARAMS"
-    grep -q "tf_broadcast: false" "$PARAMS" || die "could not switch off AMCL's tf_broadcast in $PARAMS"
-  fi
   start_sim
-  log "Launching Nav2 on $(basename "$MAP") (localization: $LOCALIZER)..."
+  log "Launching Nav2 on $(basename "$MAP")..."
   open_term nav2 "2: Nav2 (learned map)" \
-    "ros2 launch nav2_bringup bringup_launch.py use_sim_time:=$SIM_TIME map:=$MAP params_file:=$PARAMS"
+    "ros2 launch nav2_bringup bringup_launch.py use_sim_time:=$SIM_TIME map:=$MAP params_file:=$NAV2_PARAMS"
   wait_for "AMCL active" 90 lifecycle_active /amcl
-  if [ "$LOCALIZER" = ekf ]; then
-    open_term ekf "EKF localizer" "USE_SIM_TIME=$SIM_TIME $PY $DIR/scripts/ekf_localizer.py"
-    sleep 3
-  fi
   open_term rviz "3: RViz2" "rviz2 -d $RVIZ_CFG --ros-args -p use_sim_time:=$SIM_TIME"
   set_initial_pose 0.0 0.0
   wait_for "Nav2 navigation active" 90 lifecycle_active /bt_navigator
@@ -304,17 +294,12 @@ case "${1:-}" in
              log "2) Lidar map vs the full furniture footprint (3 cm - 1 m)"
              $EV "$MAP_BASE.yaml" "$SPAWN_X" "$SPAWN_Y" --band 0.03 1.0; echo
              if [ -f "${MAP_BASE}_combined.yaml" ]; then
-               log "3) Merged lidar + camera map vs the full furniture footprint"
+               log "3) Merged lidar + RealSense map vs the full furniture footprint"
                $EV "${MAP_BASE}_combined.yaml" "$SPAWN_X" "$SPAWN_Y" --band 0.03 1.0
-             else log "3) no ${MAP_BASE}_combined.yaml yet (run '$0 map' with a camera)"; fi ;;
-  real-camera) if [ "$CAMERA" = realsense ]; then
-               open_term realcam "Real RealSense D435" "ros2 launch $DIR/launch/realsense_d435.launch.py ${*:2}"
-             else
-               open_term realcam "Real Luxonis OAK-D" "ros2 launch $DIR/launch/oakd.launch.py ${*:2}"
-             fi
-             log "Then: $PY $DIR/scripts/depth_obstacles.py --ros-args -p use_sim_time:=false -p min_height:=0.05 $DEPTH_ARGS" ;;
+             else log "3) no ${MAP_BASE}_combined.yaml yet (run '$0 map' with CAMERA=realsense)"; fi ;;
+  real-camera) open_term realcam "Real RealSense D435" "ros2 launch $DIR/launch/realsense_d435.launch.py ${*:2}"
+             log "Then on the robot: $PY $DIR/scripts/depth_obstacles.py --ros-args -p use_sim_time:=false -p min_height:=0.05" ;;
   teleop)    open_term teleop "Teleop (i/j/l/, move, k stop)" "ros2 run teleop_twist_keyboard teleop_twist_keyboard" ;;
-  rviz)      open_term rviz "4: RViz2" "rviz2 -d $RVIZ_CFG --ros-args -p use_sim_time:=$SIM_TIME" ;;   # (re)open RViz
   stop)      stop_all; log "Done." ;;
   worldinfo) echo "export ROSBOT_WORLD_NAME=$WORLD_NAME ROSBOT_SPAWN_X=$SPAWN_X ROSBOT_SPAWN_Y=$SPAWN_Y; MAP_BASE=$MAP_BASE" ;;  # for full_test.sh
   *)         awk 'NR>1 && /^#/ {sub(/^# ?/, ""); print; next} NR>1 {exit}' "$0"; exit 1 ;;

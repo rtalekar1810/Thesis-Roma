@@ -2,37 +2,12 @@
 #   docker compose -f compose.yaml -f ~/slam-roma/robot/compose.slamroma.yaml [-f ~/slam-roma/robot/compose.camera.yaml] up -d
 # rosbot.sh (TARGET=robot) builds this command for you.
 #
-# 1. Network settings for ALL robot containers, so their data reaches programs OUTSIDE the containers
-#    (the laptop over Wi-Fi, and the Jetson itself). Without them Fast DDS sends data between processes
-#    on the Jetson through shared memory: other programs see the topic names but receive no messages.
-#    Same fix as Husarion's own compose files (rosbot_ros/docker/compose.rosbot_xl.yaml):
-#      ipc: host                          one shared-memory space for all containers
-#      UDP-only Fast DDS profile          data always goes over the network (works across machines)
-#      ROS_DOMAIN_ID / ROS_LOCALHOST_ONLY the same on the robot and the laptop (set in robot/robot.env)
-#
-# 2. Nav2 uses our settings file and our map folder instead of the stack's own:
+# Nav2 uses our settings file and our map folder instead of the stack's own:
 #   NAV2_ROBOT_PARAMS = nav2_params_robot_lidar.yaml (laser only) or nav2_params_robot.yaml (laser + camera)
 #   maps/robot/map.yaml = the map Nav2 loads when SLAM=False (written by 'rosbot.sh save')
-x-dds: &dds
-  ipc: host
-  environment:
-    - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-    - FASTRTPS_DEFAULT_PROFILES_FILE=/dds-config-udp.xml
-    - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
-    - ROS_LOCALHOST_ONLY=0
-  volumes:
-    - ${SLAM_ROMA_DIR:?set SLAM_ROMA_DIR}/robot/dds-config-udp.xml:/dds-config-udp.xml:ro
-
 services:
-  rosbot:
-    <<: *dds
-  microros:
-    <<: *dds
-  rplidar:
-    <<: *dds
   navigation:
-    <<: *dds
     volumes:
-      - ${SLAM_ROMA_DIR:?set SLAM_ROMA_DIR}/robot/dds-config-udp.xml:/dds-config-udp.xml:ro
       - ${SLAM_ROMA_DIR:?set SLAM_ROMA_DIR}/config/${NAV2_ROBOT_PARAMS:-nav2_params_robot_lidar.yaml}:/params.yaml
       - ${SLAM_ROMA_DIR:?set SLAM_ROMA_DIR}/maps/robot:/maps
+    network_mode: host

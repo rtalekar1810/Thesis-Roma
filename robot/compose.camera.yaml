@@ -1,5 +1,3 @@
-# Camera driver (CAMERA=oakd: Luxonis OAK-D, CAMERA=realsense: D435) + depth_obstacles.py on the robot
-# (see launch/robot_camera.launch.py). Used together with compose.slamroma.yaml when CAMERA is not none.
 services:
   slam_roma_camera:
     build:
@@ -8,18 +6,18 @@ services:
     image: slam-roma-camera:humble
     restart: unless-stopped
     network_mode: host
-    ipc: host                      # same network settings as the robot containers (compose.slamroma.yaml)
     environment:
-      - RMW_IMPLEMENTATION=rmw_fastrtps_cpp
-      - FASTRTPS_DEFAULT_PROFILES_FILE=/slam-roma/robot/dds-config-udp.xml
-      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
-      - ROS_LOCALHOST_ONLY=0
-    privileged: true
-    devices:
-      - /dev/bus/usb:/dev/bus/usb
+      ROS_DOMAIN_ID: "0"
+      RMW_IMPLEMENTATION: rmw_fastrtps_cpp
+      FASTDDS_BUILTIN_TRANSPORTS: UDPv4
     volumes:
       - ${SLAM_ROMA_DIR:?set SLAM_ROMA_DIR}:/slam-roma:ro
     command: >
       bash -lc "source /opt/ros/humble/setup.bash &&
-      ros2 launch /slam-roma/launch/robot_camera.launch.py camera:=${CAMERA:-oakd}
-      x:=${CAM_X:-0.17} y:=${CAM_Y:-0.0} z:=${CAM_Z:-0.10} pitch:=${CAM_PITCH:-0.21}"
+      python3 -W ignore /slam-roma/scripts/depth_obstacles.py
+      --ros-args
+      -p use_sim_time:=false
+      -p min_height:=0.05
+      -p min_range:=0.28
+      -p depth_topic:=/realsense/d435/depth/image_rect_raw
+      -p info_topic:=/realsense/d435/depth/camera_info"

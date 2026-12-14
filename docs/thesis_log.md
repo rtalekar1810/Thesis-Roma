@@ -1168,6 +1168,373 @@ The camera added 3,451 cells (8.6 m²) of furniture: desks, chairs and the meeti
 
 **Result.** The laptop now uses the same network settings that work with the robot. This is still **not tested on the robot itself** (F-31).
 
+### Step 4.46: Changing the camera to a Luxonis OAK-D stereo camera (9 December 2026)
+
+**Task.** Replace the Intel RealSense D435 with a **Luxonis OAK-D** stereo depth camera, in the simulation and in the real-robot set-up, and check that object detection still works.
+
+**Challenges faced.**
+1. Husarion's simulated OAK-D (model "CAM11", an OAK-D Pro) sends 1280×720 pictures 30 times per second and sees **nothing closer than 1 m**. That floods the simulation (the same problem as with the D435 earlier) and would hide every obstacle near the robot.
+2. The first try to start the simulation failed: "Unable to parse the value of parameter robot_description as yaml". A comment I had written into the robot model contained `slam-roma: ...`, and the launch program reads the whole robot model as YAML, where `word: ` has a special meaning.
+3. The camera's frames were called `oak_...` instead of `camera_...`, so the rest of my programs could not find it.
+4. On the real robot, the OAK-D driver's standard start file also starts its own robot-model publisher on `/robot_description`. That would replace the ROSbot's own robot model in RViz.
+5. My first object test ran the **lab** tour in the office: the robot drove to lab goals, and the "localization error" was 3.1 m everywhere. The tour program reads the room from `ROSBOT_WORLD_NAME` (set by `rosbot.sh`), not from `WORLD`, which I had set. 3.1 m is exactly the distance between the start points of the two rooms (√(2.0² + 2.4²)), so the robot's own localization was fine.
+6. In the next run the robot wedged itself between a plant pot and a wall on the way to the meeting room. The path planner then refused to plan ("Starting point in lethal space") and all escape moves failed (Figure 4.43).
+
+**How I resolved them.**
+1. In my copy of Husarion's camera models (`overlay/`) the OAK-D now matches the settings the real camera will use:
+   - depth picture 640×400, 15 times per second (the "400P" mode of the two black-and-white cameras);
+   - field of view 72° across (data sheet), so the focal length is f = 320 / tan(36°) ≈ 440 pixels;
+   - closest distance 0.35 m. A stereo camera measures depth from the shift (disparity) d between the two pictures: z = f·B / d, with B = 7.5 cm between the lenses. The largest shift the camera can search is 95 pixels, so the closest distance is 440 · 0.075 / 95 ≈ 0.35 m;
+   - noise 1.5 cm. The depth error grows with the square of the distance: Δz ≈ z² / (f·B) · Δd. With "subpixel" matching, Δd = 1/8 pixel, this gives 0.4 cm at 1 m, 1.5 cm at 2 m (the detector's range) and 3.4 cm at 3 m. Gazebo can only add the same noise at every distance, so I used the value at 2 m.
+   - The depth topic has the same name as on the real camera (`/camera/stereo/image_raw`).
+2. I removed the colons from my comments.
+3. The camera entry in the robot model now has `name: camera`.
+4. On the real robot, `launch/oakd.launch.py` starts the driver directly. The driver itself publishes where the camera is, using the camera's factory calibration. Settings: `config/oakd.yaml` (depth only, no colour, 400P, 15 Hz, subpixel on). The camera container now installs the OAK-D driver as well.
+5. The tour program now also understands `WORLD=office`. The wrong run is kept as `results/INVALID_..._wrong_world`.
+6. I repeated the test from a fresh start.
+
+`CAMERA=oakd` is now the default. `CAMERA=realsense` still gives the old camera, so all earlier results can be repeated.
+
+**Result.** The same test as in Steps 4.35–4.41 (same six objects, same map, same tour):
+
+| | D435 (Step 4.41) | OAK-D |
+|---|---|---|
+| Objects found | 6 of 6 | 6 of 6 |
+| Reports | 13 | 9 |
+| False alarms | 5 | **0** |
+| Goals really reached | 3 of 3 | 2 of 3 (one stop 0.30 m off) |
+| Localization error | 0.06–0.19 m | 0.10–0.26 m |
+
+- The 10 cm low box was found, but only barely: seen 34 times (the other objects: 330–1,200 times). The OAK-D sees a narrower area (72° instead of 87°) and nothing closer than 0.35 m, so low things near the robot are in view for a shorter time.
+- The side table's 4 legs became 4 reports, one of them wrongly "moving" (as before, F-27).
+- One of two runs got stuck (F-32). So far this happened only once with the OAK-D; more runs are needed to say whether the narrower view makes it more likely.
+
+![RViz after the OAK-D tour](images/oakd_detect_rviz.png)
+*Figure 4.42: RViz at the end of the OAK-D tour. The camera's obstacle points (red) and the detected objects (orange).*
+
+![Robot stuck between a plant pot and a wall](images/oakd_stuck_plant.png)
+*Figure 4.43: the first OAK-D run. The robot drove itself between the plant pot and the wall and could not get out (F-32).*
+
+### Step 4.47: A demo video: the robot learns the map, then finds new objects (9–10 December 2026)
+
+**Task.** Make a short video for my professor: the robot learns the empty office by itself, then new objects are put into the room, and the robot finds them.
+
+**Challenges faced.**
+1. `ffmpeg` (the usual video tool) is not installed.
+2. The normal RViz view is zoomed in on the robot, and it is turned differently from Gazebo's view.
+3. During the tour, the tour program turns Gazebo's camera onto the robot for its own screenshots, so the room view was lost halfway through.
+4. In the first take, the robot found all 6 objects but also reported **about 25 false alarms**. Most lay in lines along walls. The map was not the reason: it was the best office map so far (93% of walls within 5 cm), and its furniture layer was as complete as the previous map's (72% vs 69% of the furniture outline). The robot's position estimate was off by up to 0.31 m during this tour. That is close to the detector's 0.40 m limit, so parts of real walls can look "new".
+5. The second take failed: the robot never moved. Right after Nav2 started, the controller could not get a fresh map → odom transform ("extrapolation into the past") and rejected every path (the same kind of problem as F-06).
+
+**How I resolved them.**
+1. A new program, `scripts/record_video.py`, grabs the Gazebo and RViz windows once every 1–2 seconds, puts them side by side with a caption, and writes an MP4 video with OpenCV (H.264). At 15 pictures per second, the video runs 15–30 times faster than real time.
+2. A copy of the RViz settings, `config/video.rviz`, shows the whole office, turned like Gazebo's top view. `RVIZ_CFG=config/video.rviz` selects it, and `./rosbot.sh rviz` (new) opens RViz again. Gazebo's camera is set to look straight down from 15.5 m.
+3. New setting `GZ_FOLLOW=0`: the tour program leaves Gazebo's camera alone.
+4. and 5. I kept the mapping part of the first take and recorded the object part again on the same map. The third attempt worked.
+
+**Result.**
+- The video is `results/video_20261209/slam_roma_demo.mp4` (39 s). It has three parts: (1) learning the map (9.6 minutes of driving), (2) six new objects appear, (3) the tour, where orange circles mark what the robot found.
+- In the final take: **all 6 objects found**, 10 reports, **1 false alarm** (seen only 18 times). The robot reached the meeting room and the manager's office (localization errors 0.14 m and 0.17 m). The way back to the start was aborted.
+- The map learned in this run is saved in `maps/xl/video_office_20261209/`. The previous best map is active again, so later tests stay comparable.
+- The false alarms of the first take (25 against 1) show how much the detector depends on how exactly the robot knows its position. Logged as F-33.
+
+![Demo video: learning the map](images/demo_video_mapping.png)
+*Figure 4.44: a frame of the video while mapping. Left: Gazebo seen from above. Right: the map the robot is building.*
+
+![Demo video: new objects found](images/demo_video_end.png)
+*Figure 4.45: the end of the video. Orange circles: the objects the robot found as new.*
+
+### Step 4.48: Comparing two localization methods: AMCL against my EKF (2 and 10 December 2026)
+
+**Task.** Nav2 localizes with **AMCL**, a particle filter. On 2 December I wrote a second method, an **extended Kalman filter (EKF) with scan matching** (`scripts/ekf_localizer.py`). On 10 December I compared the two in the simulated office: same map, same tour, same camera (OAK-D), with the true position from Gazebo as the answer key.
+
+How my EKF works, in short (the full math is in the thesis, Chapter 2):
+- **State:** the robot's pose x = (x, y, θ) on the map, with a 3×3 covariance P that says how sure the filter is.
+- **Prediction (motion):** the change of the wheel-odometry pose between two steps, Δ = (Δx, Δy, Δθ) in the robot's own frame, is added to the pose. P grows: P ← F P Fᵀ + Q. Here F is the Jacobian of the motion, and Q grows with the distance and the turn (factors 0.10 and 0.05, like AMCL's α noise settings).
+- **Correction (laser):** 120 laser points are placed on the map for many candidate poses around the prediction, in a search window of ±3σ (at most ±0.5 m and ±20°). Coarse steps come first (5 cm, 1.4°), then fine steps. The candidate whose points lie closest to walls (a Gaussian score with σ = 5 cm on a distance map) is the "measurement" z. The filter then does a normal Kalman update: K = P (P + R)⁻¹, x ← x + K (z − x). The measurement noise R gets larger when fewer points fit (fewer than 45% of points on walls: the match is ignored).
+- **Outlier gate:** a match that is too far from the prediction is ignored. The test is the Mahalanobis distance vᵀ S⁻¹ v > 16.27, the 99.9% point of the χ² distribution with 3 degrees of freedom.
+- `LOCALIZER=ekf ./rosbot.sh nav` switches it on: AMCL keeps running but stops publishing (`tf_broadcast: false`), and the EKF publishes map → odom instead.
+
+**Challenges faced.**
+1. The first try of the "wrong start" test told the robot it was at (0.8, 0.6). That point is 5 cm from a desk on the map, so Nav2 refused to plan ("start in obstacle"), the robot never moved, and AMCL never got the motion it needs to correct itself. The test measured nothing.
+2. Twice (in 18 starts) the stack did not come up; once the robot never moved after starting (the stale map → odom problem, F-06).
+3. The error logger asks Gazebo for the true pose with the `ign` command, which takes about 4–5 s. So it gets one sample every ~5 s instead of every second.
+4. In one EKF run with the walking person, the robot got stuck behind the person and Nav2 gave up. The localization was fine there (error 0.03–0.04 m).
+
+**How I resolved them.**
+1. The wrong start is now (1.0, 0.0): 1.0 m from the true start, in free space (0.55 m to the nearest obstacle). The two bad runs are kept as `INVALID_...` folders and are not counted.
+2. `scripts/compare_localizers.sh` restarts a run automatically when the stack does not start or the robot never moves.
+3. I kept the 5 s sampling: it is the same for both methods, and each run still gives about 40 samples.
+4. I count that run as a navigation failure, not a localization failure.
+
+The test set (`scripts/compare_localizers.sh`): 4 tests × 2 methods × 2 runs = 16 runs, each from a fresh start. The tests are: room unchanged; 6 new objects; a person walking across the open-plan area; and a wrong start (the robot is told it is 1.0 m from where it really is, with the usual uncertainty of σ = 0.5 m). `scripts/compare_localizers_report.py` makes the table and the plot.
+
+**Result.**
+
+| Test | Method | Mean error | 95% of the time below | Max error | Time above 0.30 m | Goals really reached |
+|---|---|---|---|---|---|---|
+| Room unchanged | AMCL | 0.15 m | 0.24 m | 0.33 m | 2% | 5 of 6 |
+| | **EKF** | **0.07 m** | **0.12 m** | 0.15 m | 0% | **6 of 6** |
+| 6 new objects | AMCL | 0.16 m | 0.43 m | 0.59 m | 9% | 5 of 6 |
+| | **EKF** | **0.07 m** | **0.13 m** | 0.14 m | 0% | **6 of 6** |
+| Walking person | AMCL | 0.13 m | 0.22 m | 0.24 m | 0% | 6 of 6 |
+| | **EKF** | **0.06 m** | **0.10 m** | 0.14 m | 0% | 3 of 6 (blocked by the person, not lost) |
+| Wrong start (1.0 m) | **AMCL** | **0.23 m** | 0.87 m | 0.97 m | 23% | **4 of 6** |
+| | EKF | 1.42 m | 1.54 m | 1.63 m | 100% | **0 of 6** |
+
+Heading error was small for both: on average 1.4–3.4°.
+
+- **When the start is known, the EKF is about twice as accurate**: on average 0.06–0.07 m against 0.13–0.16 m. The new objects and the walking person hardly changed this for either method. The worst moment was one AMCL run with the new objects, which was off by up to 0.59 m for about 50 s.
+- **When the start is wrong, only AMCL recovers.** Its particles are spread over ±0.5 m (σ), some lie near the true pose, and they win as soon as the robot moves. After 30–70 s its error was below 0.3 m (Figure 4.46, bottom). The EKF searches only ±0.5 m around its own guess, so the true pose 1 m away is never tried. It stayed about 1.4 m off for the whole tour. In one run **Nav2 even reported all three goals as reached**, while the robot was really 1.4 m away from each. This silent failure is the main danger of a purely local method.
+- **CPU:** my EKF uses about 0.7 of one core (Python, mainly the grid search). AMCL runs inside Nav2's process, so its own share cannot be separated in this measurement.
+- **Meaning for the thesis:** the two methods have opposite strengths. The EKF is more precise, AMCL is more robust when the robot does not know where it is. A practical system would combine them: AMCL (or a global search) to find the robot, the EKF for precise tracking, and a check that switches back to AMCL when the scan stops fitting the map.
+
+![Position error over time, AMCL vs EKF](images/loc_compare_errors.png)
+*Figure 4.46: position error during the tour, for each of the four tests. Blue: AMCL, orange: EKF. Thick line: run 1, thin line: run 2. Dashed: 0.30 m.*
+
+---
+
+### Step 4.49: Writing an interim research paper (12 December 2026)
+
+**Task.** Write everything done so far as a research paper with Harvard-style references. All theory had to come only from the lecture folder `SLAM lectures.zip`: the CMU course 16-833 *Robot Localization and Mapping* (Fall 2023) and the book *Factor Graphs for Robot Perception* (Dellaert and Kaess, 2017).
+
+**Challenges faced.**
+1. Most formulas in the lecture slides are pictures, so the extracted text showed only the headings and part of the derivations.
+2. The lectures write the Kalman filter with R for the *motion* noise and Q for the *measurement* noise. My log and code use the opposite letters.
+3. Some theory I needed is not in the folder: the stereo depth formula z = fB/d and AMCL's "likelihood field" model.
+4. In the PDF, 16 formulas showed only "¿". LibreOffice cannot read a formula when a bracket carries a superscript, as in (…)ᵀ or (…)⁻¹. It also fails on `\tag`, on `\underbrace`, on a superscript star and on an unbalanced interval like (−π, π].
+5. Bullet lists were glued into the paragraph before them.
+
+**How I resolved them.**
+1. I read the factor-graph book (Chapters 1, 2, 5.3, 6.2 and 7.4) for the full derivations and used the slides for the overview.
+2. The paper uses the lectures' letters everywhere, and says so once.
+3. The stereo formula is labelled as coming from the camera set-up, not from the course. AMCL's sensor model is explained through the beam-mixture model from the particle-filter lecture.
+4. I rewrote the formulas:
+   - S_t for the bracket in the Kalman gain;
+   - e = x − μ inside the Gaussian;
+   - Δ̂ instead of Δ*;
+   - equation numbers as plain text.
+5. A blank line before every list.
+
+**Result.**
+- `docs/paper.md`, built into `docs/paper.docx` and `docs/paper.pdf` (23 pages).
+- Structure: abstract, introduction, theory (Bayes filter, Gaussian and χ², Kalman filter, EKF, particle filter, occupancy and dense mapping, SLAM as least squares on a factor graph, SE(2), filtering versus smoothing, robust estimation, ORB-SLAM), system and method (including the full EKF-localizer math), results, discussion, conclusion, references.
+- 18 references, all from the lecture folder, each one cited in the text.
+- The discussion explains every main result with the theory. For example, the EKF passes its own χ² test even when it is lost (Section 5.2 of the paper).
+
+![First page of the paper](images/paper_first_page.png)
+*Figure 4.47: the first page of the interim research paper.*
+
+### Step 4.50: Deepening the paper, adding explanatory figures, IEEEtran version (12 December 2026)
+
+**Task.** Make the paper explain everything in depth, use pictures to explain the approach, add a high-level section about the challenges, and provide the paper in the IEEEtran format.
+
+**Challenges faced.**
+1. The first version explained the math, but not the *ideas* behind it, and it had no pictures of the method itself.
+2. There is no LaTeX on this computer, and IEEEtran is a LaTeX format. My attempt to download the Tectonic LaTeX engine was blocked by the permission system.
+3. In IEEEtran's two-column layout, pandoc's normal table type (`longtable`) does not work, and wide diagrams do not fit in one column.
+4. Again, some bullet lists were glued to the line above them.
+
+**How I resolved them.**
+1. A new figure script, `scripts/make_paper_figures.py`, draws 8 diagrams:
+   - the two-phase approach;
+   - the software architecture;
+   - a to-scale side view of the laser plane and the furniture;
+   - the predict–correct cycle;
+   - a pose graph with its sparse matrix;
+   - the EKF localizer loop;
+   - AMCL vs EKF on a wrong start;
+   - the failure chain.
+
+   The paper now has an intuition paragraph for each formula. It also has a new Section 4, *Challenges encountered*: 9 challenges with why they matter, how they were handled, and their status.
+2. A converter, `docs/build_ieee/md2ieee.py`, turns `paper.md` into `docs/ieee/paper_ieee.tex` plus a `figures/` folder, and packs both into `docs/ieee.zip` for Overleaf. One source (the Markdown) stays the master.
+3. The converter rewrites tables as `tabular`, with column widths sized by content. Wide figures and tables span both columns. Section, figure and table references become `\ref` links.
+4. A blank line before every list.
+
+**Result.**
+- `docs/paper.pdf` / `docs/paper.docx`: 36 pages, 18 figures.
+- `docs/ieee/paper_ieee.tex`: after I installed TeX Live, it compiled with pdfLaTeX into `docs/ieee/paper_ieee.pdf` (IEEEtran, two columns, 18 pages) with no errors. Later I switched it to a single column (`onecolumn` option), which needed smaller figures (65% of the text width, height capped at 42% of the page); the result is 22 pages, still with no errors. Fixes made at that point:
+  - 8 equations were too wide for one column, so they are now split into one statement per line;
+  - the appendix title was missing, so the converter now uses IEEEtran's `\appendices`;
+  - captions start with a capital letter;
+  - all references use the same small font.
+
+![Overall approach diagram from the paper](images/paper_fig_approach.png)
+*Figure 4.48: one of the new explanatory figures: the two-phase approach.*
+
+---
+
+### Step 4.51: A third localization method: the unscented Kalman filter (UKF) (12 December 2026)
+
+**Task.** Of the concepts in the SLAM lectures that the project did not use yet, the UKF (lecture L08–L09) was the cheapest to add. I wanted to know whether the EKF's linearisation costs accuracy. So I wrote `scripts/ukf_localizer.py` and ran it through the same four tests as AMCL and the EKF.
+
+How the UKF works, in short (all from the lecture):
+- Instead of linearising the motion with a Jacobian, it takes 2n + 1 = 7 **sigma points** around the current estimate: the mean, and the mean ± each column of a matrix square root L, where L Lᵀ = (n + λ) Σ (I use the Cholesky factor).
+- Each point is moved with the **exact** motion model. The new mean and covariance are the weighted mean and weighted spread of the moved points, plus the motion noise.
+- Weights: λ = α²(n + κ) − n, w_m⁰ = λ/(n + λ), w_c⁰ = w_m⁰ + (1 − α² + β), all others 1/(2(n + λ)). I used the lecture's defaults α = 1, β = 2, κ = 0. So λ = 0, w_m⁰ = 0, w_c⁰ = 2 and all other weights are 1/6.
+- The heading mean is taken on the unit circle (atan2 of the weighted sin and cos), and every angle difference is wrapped, as the lecture warns.
+- Everything else is inherited from the EKF: scan matcher, search window, noise values and χ² gate. `LOCALIZER=ukf ./rosbot.sh nav` switches it on.
+- One thing I knew in advance: the scan matcher measures the pose itself (h(x) = x, linear), so the UKF correction gives exactly the EKF correction. Only the prediction can differ. That's why the UKF also computes the EKF prediction at every step and logs the difference.
+
+Before the robot tests I checked the code offline. The sigma points reproduce the mean and covariance exactly. For 1 m of driving with a heading uncertainty of 29°, the UKF predicts a mean of x = 0.88 m, the same as 200,000 random samples (0.88 m), while the EKF says 1.00 m (Figure 4.49).
+
+**Challenges faced.**
+1. In the first "unchanged" run, the error logger wrote only the header line, so the run had no error data (the tour itself went well: 3 of 3 goals, errors 0.03–0.06 m).
+2. In one "new objects" run, the error jumped to 0.36 m for about 90 s. At first this looked like a UKF problem.
+
+**How I resolved them.**
+1. I renamed the run `INVALID_ukf_unchanged_1_empty_log` and repeated it (`LOCS=ukf TESTS=unchanged REPS=1 scripts/compare_localizers.sh ...`). The repeat logged normally. I could not find out why the logger stayed silent, because its output was not saved. The script now keeps that output in each run folder (F-39).
+2. The localizer log showed that the robot was stuck next to one of the new objects. While it stood there, about 50 scan matches were rejected (too few points on walls), and the estimate did not change. When the robot got free, the error dropped back to 0.03 m. The UKF prediction in that run differed from the EKF's by at most 0.005 mm, so the filter was not the cause: it was the situation of that run.
+
+The comparison script now takes `LOCS="ukf"`, and the report script can merge several result folders, so the old AMCL/EKF runs and the new UKF runs appear in one table.
+
+**Result** (8 UKF runs on 12 December, next to the 16 AMCL/EKF runs of Step 4.48; `results/loc_compare_ukf_20261212/summary.md`):
+
+| Test | AMCL | EKF | UKF | Goals reached (AMCL / EKF / UKF) |
+|---|---|---|---|---|
+| Room unchanged | 0.15 m | 0.07 m | 0.07 m | 5 / 6 / 6 of 6 |
+| 6 new objects | 0.16 m | 0.07 m | 0.10 m (0.07 m in the run where the robot did not get stuck) | 5 / 6 / 5 of 6 |
+| Walking person | 0.13 m | 0.06 m | 0.07 m | 6 / 3 / 6 of 6 |
+| Wrong start (1.0 m) | 0.23 m | 1.42 m | 1.41 m | 4 / 0 / 0 of 6 |
+
+- **The UKF gave the same results as the EKF.** Over 9,185 prediction steps, the UKF's predicted position differed from the EKF's by 0.001 mm on average and 0.043 mm at most, and the covariance by less than 0.005%.
+- **Why so little difference:** the filter predicts at every laser scan, so each step covers only a few centimetres, and the corrections keep the heading uncertainty at about 1°. Under those conditions the motion is almost linear, and the lecture says the UKF then gives the same result as the EKF. The big difference (Figure 4.49, right) appears only when the heading is very uncertain, i.e. when the robot is already lost.
+- **The UKF also does not recover from a wrong start** (1.41 m off, 0 of 6 goals). That's a useful result for the thesis. It shows that the EKF's failure comes from having **one Gaussian and a local search**, not from the linearisation. A better Gaussian filter doesn't help; only a method with several hypotheses (like AMCL's particles) or a global search does.
+- **CPU:** UKF 0.76 of one core, EKF 0.73. Nearly all of it is the shared scan matcher; the 7 sigma points cost almost nothing.
+
+The research paper has the UKF theory (Section 2.4), the method (Section 3.4), the new rows in Table 4, Figure 19 and the discussion (Section 6.2).
+
+![EKF vs UKF prediction from an uncertain heading](images/ukf_vs_ekf_banana.png)
+*Figure 4.49: predicting 1 m of driving. Grey: 3000 sampled outcomes. Orange: EKF; green dashed: UKF (crosses: sigma points). Left: heading σ = 3°, both agree. Right: heading σ = 29°, only the UKF follows the curved "banana".*
+
+![Position error over time, AMCL vs EKF vs UKF](images/loc_compare_errors_ukf.png)
+*Figure 4.50: position error during the tour. Blue: AMCL, orange: EKF, green: UKF. Thick line: run 1, thin line: run 2. The green plateau in "6 new objects" is the stuck robot.*
+
+---
+
+### Step 4.52: A hybrid localizer with an "am I lost?" check, and many more test runs (13 December 2026)
+
+**Task.** The AMCL/EKF/UKF comparison (Steps 4.48 and 4.51) gave opposite strengths. The EKF is about twice as precise, but only AMCL finds itself again after a wrong start, and the EKF does not even notice that it is lost (F-36). So I built a **hybrid localizer**. It keeps the EKF for precise tracking, uses AMCL as a second opinion, and constantly checks whether the laser scan still fits the map. I also wanted the results on more solid ground, so every test now runs **4 times instead of 2**. I added new tests: objects at random places, two more wrong starts, and a "kidnapped robot".
+
+How the hybrid works (`scripts/hybrid_localizer.py`, started with `LOCALIZER=hybrid ./rosbot.sh nav`), see Figure 4.51:
+- It is the EKF of Step 4.48 with one extra check after every scan match. AMCL keeps running in Nav2 next to it, but only as a **second hypothesis**: its pose arrives on `/amcl_pose`, and the hybrid decides whether to use it.
+- **Scan fit f:** the share of laser points that lie within 10 cm of a wall in the map, at a given pose. f = 1 means every point fits; f = 0.25 means only a quarter fits.
+- **Check (every scan):** the hybrid moves the AMCL hypothesis to the present time with the wheel odometry, then improves it with a small local search (±0.3 m, ±0.2 rad, the same scan matcher as the EKF). Then it compares the two fits.
+- **Switch rule:** if the two poses are more than 0.30 m apart (or 0.35 rad in heading), and the other hypothesis fits at least 0.15 better (f_other − f_ekf ≥ 0.15), **3 checks in a row**, the EKF is reset to the other pose with a small covariance (5 cm, 5 cm, 1.7°). The log then says `RELOCALIZED by AMCL`.
+  - In terms of the lectures, this is a simple test between two hypotheses: the pose that explains more of the measurement wins, and asking for 3 wins in a row makes a single unlucky scan harmless.
+- **Health signal:** the hybrid publishes `/localization_health` (OK if f ≥ 0.60, SUSPECT below that, LOST if f < 0.45 for 10 checks in a row). This is the "am I lost?" monitor from the list of open ideas. Today nobody reacts to it yet; Nav2 could stop driving when it says LOST.
+- The new tests (all in `scripts/compare_localizers.sh`):
+  - **randobj:** 6 objects (chairs, box, bin, low box, table) at random free places; `obstacles.py add-random --seed N` picks places at least 1 m from the start, the goals and each other, so run N is the same scene for every method.
+  - **wrongstartB:** 1 m wrong, on the other side; **wrongstartC:** 1.5 m wrong.
+  - **kidnap:** 60 s into the tour the robot is carried back to the start (Gazebo `set_pose`) without telling anybody.
+
+Batch A ran AMCL, EKF and the hybrid in the plain office: 3 methods × 7 tests × 4 runs = 84 runs. The batch took 7 hours.
+
+**Challenges faced.**
+1. **10 of 118 stack starts timed out.** Gazebo's clock or AMCL/Nav2 activation did not come up in time.
+2. **The robot often missed goals although it knew where it was.** In the three "changing room" tests, 24–29 % of the goals were missed while the localization error was below 0.30 m.
+3. **One EKF run drifted 9.4 m.** In the random-objects test, scene 2, the robot drove against the new table and got stuck (Figure 4.52, orange line going up).
+4. **The hybrid also switched in the unchanged room, where there is nothing to fix.** It did this 7 times in 4 runs, always in the small meeting room or the manager's office.
+5. **Nobody recovered from the kidnap.** Not AMCL, not the EKF, not the hybrid.
+
+**How I resolved them.**
+1. The batch script already tries every run twice. 9 runs succeeded on the second try; one AMCL wrong-start run failed twice and is missing, so that row has 3 runs instead of 4 (F-41).
+2. I separated the missed goals into "lost" (error ≥ 0.30 m) and "localized but not arrived". The second kind are Nav2 failures (timeouts, aborts, "plan has 0 poses"), and they happen with all three methods: AMCL 10, EKF 8, hybrid 6 of 36 goals. So they don't change the comparison, but they make "goals reached" a weak measure. I did not find the exact cause, because Nav2's log is not kept per run (F-40).
+3. The log showed what happened. While the robot was stuck, its wheels kept turning, so the wheel odometry said "driving west at 10 cm/s". The scan matcher kept finding matches **close to the drifting guess**, so the χ² test accepted them (42 more corrections, while 105 were rejected). This is F-36 again in a new form: the EKF only checks agreement with itself. **The hybrid in the same scene stayed at 0.07 m**: when the scan fit dropped, AMCL's pose won 3 times. This is exactly the wheel-slip failure (F-43).
+4. I looked at every one of these switches. They are not false alarms. When the robot turns on the spot in the small rooms, the EKF's heading falls behind by 45–70°, and its scan fit drops to 0.22–0.35. AMCL's pose at nearly the same place but with the right heading fits at 0.98–1.00, so the switch fixes the heading (the logged positions change only by a few centimetres, because the change is in the heading). One switch went wrong. In the textured office (Step 4.53), the last switch in a run set the heading 69° wrong while the robot stood still. Because AMCL only updates when the robot moves, no second opinion came, and the hybrid stayed LOST for 4 minutes until the run ended. The health monitor reported it correctly, but nothing reacted (F-42).
+5. AMCL has no way to find itself after a kidnap with our settings: `recovery_alpha_fast` and `recovery_alpha_slow` are 0, so it never spreads new random particles over the map. All its particles stay near the old position. Since the hybrid only knows AMCL and its own EKF, it can't recover either (F-44). The fix is a **global** method that does not depend on the old position. That is the camera relocalization of Step 4.53.
+
+**Result** (`results/loc_batch_A_20261213/summary.md`, 83 runs; mean position error, and goals really reached):
+
+| Test | AMCL | EKF | Hybrid |
+|---|---|---|---|
+| Room unchanged | 0.12 m, 7/12 | 0.06 m, 6/12 | 0.07 m, 9/12 |
+| 6 objects, random places | 0.16 m, 7/12 | 1.40 m (0.07 m without the stuck run), 9/12 | **0.07 m, 10/12** |
+| Walking person | 0.13 m, 10/12 | 0.06 m, 9/12 | 0.06 m, 10/12 |
+| Wrong start (1.0 m) | 0.18 m, 5/9 | 1.41 m, 0/12 | **0.22 m, 12/12** |
+| Wrong start B (1.0 m, other side) | 0.25 m, 11/12 | 1.37 m, 2/12 | **0.21 m, 9/12** |
+| Wrong start C (1.5 m) | 0.86 m, 8/12 | 1.41 m, 0/12 | **0.38 m, 9/12** |
+| Kidnapped | 5.4 m, 0/12 | 4.7 m, 3/12 | 4.0 m, 3/12 |
+
+Time until the error is below 0.30 m after a wrong start (per run):
+
+| Wrong start | AMCL | Hybrid |
+|---|---|---|
+| 1.0 m | 32, 38, 43 s | 16, 32, 32, 37 s |
+| 1.0 m, other side | 36, 36, 42, 45 s | 28, 29, 33, 38 s |
+| 1.5 m | 42, 53, 97 s, one never | 32, 46, 58, 74 s |
+
+- **The hybrid gets both strengths.** In the changing room it is as precise as the EKF (0.06–0.07 m against AMCL's 0.12–0.16 m), and after a wrong start it recovers like AMCL, a bit faster, and in every run. With 1.5 m wrong, one AMCL run never recovered; the hybrid recovered in all 4.
+- **It also protects against wheel slip.** In the random-objects scene where the EKF drifted 9.4 m, the hybrid stayed at 0.07 m.
+- **It reaches the most goals** in the changing-room tests: 29 of 36, against 24 for AMCL and 24 for the EKF.
+- **The kidnap is not solved** by any of the three. All of them search only near their old position.
+- **CPU:** the hybrid localizer uses 0.52 of one core, the plain EKF 0.50. The extra check costs almost nothing.
+
+![Hybrid localizer design](images/paper_fig_hybrid.png)
+*Figure 4.51: the hybrid localizer. The EKF tracks; AMCL and (Step 4.53) the camera supply second hypotheses; the scan-fit check decides whether to switch, and the health signal says OK / SUSPECT / LOST.*
+
+![Position error over time, batch A](images/loc_batch_A_errors.png)
+*Figure 4.52: position error in batch A. Blue: AMCL, orange: EKF, purple: hybrid; thick line run 1, thin lines runs 2–4. Dashed line: 0.30 m.*
+
+---
+
+### Step 4.53: Camera relocalization with ORB features, and a textured office (13 December 2026)
+
+**Task.** No laser method found the robot after the kidnap, because they all search only near their old guess. The SLAM lectures (L17, ORB-SLAM) describe the standard fix: **recognise the place from a camera image**, independently of where the robot thinks it is. I built a small version of ORB-SLAM's relocalization (`scripts/orb_relocalizer.py`) and connected it to the hybrid as a third hypothesis.
+
+How it works:
+- **Recording (once, after mapping).** While the robot drives the tour with a good localization, the program keeps a **keyframe** every 0.4 m or 20° of turning. For each keyframe it stores up to 1000 ORB features (corners with a 256-bit binary description). For every feature that has a depth value it also stores its 3D position **in the map**, computed from the depth image and the robot's pose. The result is `maps/xl/office_map_orb.npz`: 53 keyframes with 13,072 map points.
+- **Relocalizing (at most once per second).**
+  1. Find ORB features in the current colour image.
+  2. **Which place is this?** Every feature votes for the keyframes that contain a very similar feature (Hamming distance < 50). The 3 keyframes with the most votes (at least 15) are the candidates. ORB-SLAM uses a "bag of words" vocabulary for this step; with 53 keyframes, comparing all of them directly is fast enough.
+  3. **Match** the features to that keyframe's 3D points, keeping only clear matches (ratio test 0.8: the best match must be clearly better than the second best).
+  4. **Camera pose from 2D–3D matches (PnP).** OpenCV's `solvePnPRansac` finds the camera pose that projects the 3D points onto the matched pixels. RANSAC tries many random subsets of 4 matches and keeps the pose that most matches agree with (within 4 pixels). At least 30 such inliers are required.
+  5. **Sanity check:** the camera must be at its real mounting height (±0.15 m) and almost level (roll/pitch < 10°), otherwise the pose is thrown away.
+  6. Publish the robot pose on `/orb_pose`. The hybrid treats it like the AMCL hypothesis (same scan-fit check and switch rule), so a wrong camera pose can't take over unless the laser agrees.
+
+The simulated office has plain one-colour walls and floor, and ORB finds nothing to recognise on those. So I made a **textured office** (`scripts/make_textured_world.py` → `worlds/office_textured.sdf`, switched on with `TEXTURED=1`). It has 42 different "posters" on the walls and one large patterned floor texture (Figure 4.53). The posters are only images, with no collision, so the laser sees exactly the same walls as before.
+
+Batch B ran in the textured office: the hybrid with and without the camera, × 3 tests (unchanged, 1.5 m wrong start, kidnap) × 4 runs = 24 runs.
+
+**Challenges faced.**
+1. **The recorder killed itself twice.** The first two recording runs stopped after a few seconds without an error.
+2. **No camera calibration arrived.** PnP needs the colour camera's focal length and centre, but `/camera/rgb/camera_info` never came.
+3. **The robot pose at the image time could not be looked up.** Every TF lookup at the image's exact time stamp failed.
+4. **Too few features.** At first ORB found only about 23 useful features per image, and only 2 keyframes were saved in a whole tour.
+
+**How I resolved them.**
+1. `rosbot.sh stop_all` stops old programs with `pkill -f` on a pattern that includes `orb_relocalizer.py`. My recording command line contained that text, so the stop at the start of each run also killed my own command. I now run the recording from a saved script file whose command line does not contain the pattern (F-45).
+2. Gazebo publishes the calibration on `rgb/camera_info`, but the bridge only translated `camera/camera_info`. I added the missing topic to the bridge settings (`gz_luxonis_depthai_remappings.yaml`). As a fallback the program computes the calibration from the camera's 69° field of view after 5 s (F-46).
+3. I gave the TF listener its own thread, and when the exact time still fails, the program uses the newest available pose. This makes a keyframe pose slightly wrong while the robot turns; since keyframes are recorded while driving slowly, and the hybrid double-checks every camera pose with the laser, this was good enough. It is a limitation, though (see below).
+4. Two causes. The camera is tilted 12° down, so the lower half of the image is floor, and that floor was plain grey. And my first posters hung at 0.5–1.2 m, mostly above the image. I lowered the posters to 0.25–0.95 m and gave the floor a texture. After that: about 266 features per image, 128 with depth, and 53 keyframes (F-47).
+
+**Result** (`results/loc_batch_B_textured_20261213/summary.md`, 24 runs):
+
+| Test | Hybrid | Hybrid + ORB camera |
+|---|---|---|
+| Room unchanged | 0.08 m, 9/12 goals | 0.06 m, 11/12 goals |
+| Wrong start C (1.5 m) | 0.44 m, 8/12 goals; recovered after 48–89 s | **0.12 m, 11/12 goals; recovered after 6–18 s** |
+| Kidnapped | 5.6 m, 2/12 goals; never recovered | **0.17 m, 9/12 goals; recovered after 8–9 s** (in the 4th run within one error sample, < 10 s) |
+
+- **The camera solves the kidnapped robot.** In all 4 runs the hybrid found the robot again within about 10 s after it was carried 6.5 m. Without the camera it never did.
+- **The camera also makes wrong starts much shorter.** Recovery took 6–18 s instead of 48–89 s, because the camera doesn't need the robot to drive around first.
+- **No harm in the normal case.** In the unchanged room the camera version was as precise (0.06 m) and reached the most goals (11 of 12).
+- In one unchanged run there were two camera switches 1 s apart near the manager's office door. The error samples stayed below 0.13 m, but they are taken only about every 7 s, so I can't tell whether the brief jump was real.
+- **CPU:** the ORB relocalizer uses 0.88 of one core (peak 1.14) and 296 MB. That is the most expensive part of the localizer. On the real robot it could run less often than once per second.
+
+**Limitations to keep in mind:**
+- The posters are artificial texture. A real office has some texture (doors, shelves, pictures), but how much ORB finds there has to be checked on the real robot.
+- Keyframe poses come from the EKF with the newest TF, not the exact image time.
+- Comparing against all keyframes stands in for ORB-SLAM's bag-of-words search. For a large building with thousands of keyframes, that search would be needed.
+
+![ORB features in the textured office](images/orb_camera_view.png)
+*Figure 4.53: one camera frame in the textured office. Top: the colour image (shown in grey) with the ORB features (red circles); bottom: the depth image of the same view (blue near, yellow and red far). Most features sit on the posters; the floor pattern gives fewer.*
+
+![Position error over time, batch B](images/loc_batch_B_errors.png)
+*Figure 4.54: position error in batch B (textured office). Purple: hybrid, red: hybrid + ORB camera. In the kidnap test, the red lines drop back below 0.30 m within about 10 s; the purple lines stay far off.*
+
+The research paper now has the method (Sections 3.5 and 3.6, Figures 8 and 9), the results (Section 5.6, Tables 5–7, Figures 20 and 21), the discussion (Section 6.4), sub-question Q7, two new challenges (C10, C11) and the new limitations. The IEEEtran PDF has 30 pages and compiles with no errors; the Word/PDF version has 48 pages.
+
 ---
 
 ## 5. What I found out, and what is still open
@@ -1178,13 +1545,20 @@ The camera added 3,451 cells (8.6 m²) of furniture: desks, chairs and the meeti
 3. **An object the laser can't see can make the robot lose track of where it is.** Stuck on a 10 cm box, the robot's wheels slipped and its position estimate drifted 4.5 m. With the camera on, the same scene kept the error under 0.1 m. (Steps 4.20, 4.21)
 4. **The camera lets the robot find new objects the laser can't see** (like the low box) and track walking people, once floor noise is filtered out. (Steps 4.18, 4.21)
 5. **Nav2's "success" message cannot be trusted on its own.** Every test has to check the robot's true position. (Steps 4.14, 4.19)
+6. **The OAK-D stereo camera works as a replacement for the RealSense.** It found 6 of 6 new objects with no false alarms in the office, and the demo video shows the full chain: learn the map, then find the new objects. (Steps 4.46, 4.47)
+7. **My EKF localizer is about twice as precise as AMCL (≈0.06–0.07 m against 0.12–0.15 m) when the room changes, but it cannot recover from a wrong start**, because it keeps one guess and searches only ±0.5 m around it. The UKF behaves exactly like the EKF, so the cause is the single guess, not the linearisation. (Steps 4.48, 4.51)
+8. **The hybrid localizer combines both strengths.** It keeps the EKF's precision, recovered from all 12 wrong starts (16–74 s, AMCL 32–97 s with one failure), stayed at 0.07 m in the run where the plain EKF drifted 9.4 m, and really reached the most goals (29 of 36, against 24 for AMCL and for the EKF). (Step 4.52)
+9. **No laser-only method recovers from a kidnapped robot.** AMCL has random-particle injection switched off, so all its guesses stay near the old place. Camera relocalization with ORB features recovered in 4 of 4 kidnap runs within about 10 s, and cut the 1.5 m wrong-start recovery from 48–89 s to 6–18 s. It needs texture in the room and costs 0.88 of a CPU core. (Step 4.53)
 
 ### Still open
 - **F-06:** with the camera in the obstacle avoidance, Nav2's driving part sometimes stops receiving position updates in the simulation. The exact cause isn't known yet. The workaround is laser-only obstacle avoidance during mapping, which means the robot can bump into low objects while mapping.
 - **F-16:** the blocked aisle is not yet confirmed. **F-17:** objects get new numbers after being out of view. **F-14:** the cause of the 9 m error isn't confirmed.
 - **Simulation only.** The simulated camera has very simple noise. A real camera has typical errors: stray points at edges, and holes on black or shiny surfaces. The slow simulation (about 0.6 × real time) probably makes timing problems worse than on a real robot.
-- The camera results come from one office and one mapping run.
-- **Real robot:** the robot setup is ready but not yet tested on the robot (Steps 4.24–4.29). The positions and directions of the laser and the camera still have to be measured (Step 4.30).
+- The camera results come from one office and one mapping run. The localizer comparisons use 4 runs per test, also only in the office.
+- **F-40:** with every method, 6–10 of 36 goals were missed while the robot knew where it was. Nav2's log is not saved per run yet, so the cause is unknown.
+- **F-42:** in on-the-spot turns the EKF's heading falls 45–70° behind; once the hybrid switched to a wrong pose and stayed "lost" for 4 minutes. The health signal ("OK / SUSPECT / LOST") exists, but nothing acts on it yet.
+- **ORB relocalization** was only tested with 42 posters I added to the simulated walls. How much texture a real office offers is untested.
+- **Real robot:** the robot setup is ready but not yet tested on the robot (Steps 4.24–4.29). This now also covers the network fix (Step 4.45), the OAK-D camera, the hybrid localizer and the ORB relocalizer. The positions and directions of the laser and the camera still have to be measured (Step 4.30).
 - The numbers for Part 1 come from my notes at the time, because those log files were overwritten later.
 
 ### Ideas and plan (from the discussion on 15 November 2026)
@@ -1284,6 +1658,22 @@ That gap explains cause C. When the robot is stuck, the wheels say "moving" and 
 | F-29 | 4.38 | Second office map came out bent (top part turned, walls doubled); 74% vs 87% of walls within 5 cm | Probably the map program lost track of the robot's turning and did not correct it when coming back to a known place | Redo gave a straight map again (86% within 5 cm); cause still unknown (1 bent map in 4 runs). Every map is now scored before use | Open |
 | F-30 | 4.41 | 5 false "new object" reports with the best-scoring office map | Parts of real furniture (plant, chair, fridge, desk) were not in the map's camera layer, so they look new | Not yet: check the furniture layer of each map too; count a report only when seen often enough | Open |
 | F-31 | 4.44 | Real robot: lidar spinning, but no data outside the containers | Fast DDS used shared memory inside each container; the old stack has no `ipc: host` and no UDP-only profile | Both added to all robot containers via our add-on files (same as Husarion's own set-up); same `ROS_DOMAIN_ID` on robot and laptop; 29 Nov 2026 (4.45): laptop also UDP only, as in my working robot settings | Fixed, not yet tested on the robot |
+| F-32 | 4.46 | OAK-D run: the robot wedged itself between a plant pot and a wall; no path or escape move worked | Unclear; maybe the narrower camera view (72°, nothing closer than 0.35 m) | Repeated from a fresh start (worked); needs more runs | Open |
+| F-33 | 4.47 | About 25 false "new object" reports in one tour, mostly along walls | The position estimate was off by up to 0.31 m, close to the detector's 0.40 m limit, so real walls looked new | Not yet: ignore reports while the position is uncertain, or use a larger limit next to walls | Open |
+| F-34 | 4.46 | Tour drove the lab goals in the office | `goal_tour.py` read only `ROSBOT_WORLD_NAME`, not `WORLD` | Reads `WORLD` too | Fixed |
+| F-35 | 4.48 | "Wrong start" test told the robot it was 5 cm from a desk; Nav2 refused to plan and the robot never moved | My choice of test position | Moved to (1.0, 0.0), in free space; the two runs are marked INVALID | Fixed |
+| F-36 | 4.48 | EKF after a 1 m wrong start: stays 1.4 m off; Nav2 even reports goals as reached | The EKF searches only ±0.5 m around its own guess (a local method) | The hybrid localizer (Step 4.52) switches to AMCL when the scan stops fitting: recovered from all 12 wrong starts | Fixed (Step 4.52) |
+| F-37 | 4.49 | 16 formulas show "¿" in the PDF | LibreOffice cannot convert brackets with superscripts, `\tag`, `\underbrace`, a superscript star or unbalanced brackets | Rewrote those formulas (S_t, e = x − μ, Δ̂, plain equation numbers) | Fixed |
+| F-38 | 4.50 | IEEEtran version cannot be compiled here | No LaTeX installed; no sudo; downloading Tectonic was blocked | I installed TeX Live (`texlive-latex-extra`, `texlive-publishers`); now compiles with pdfLaTeX, 0 errors | Fixed |
+| F-39 | 4.51 | First UKF "unchanged" run: the error logger wrote only the header, so the run had no error data | Unknown: the logger's own output was not saved | Run marked INVALID and repeated; the repeat was fine. The comparison script now saves the logger's output (`loc_error_logger.log`) in each run folder, so the next time the cause will be visible | Open (to watch) |
+| F-40 | 4.52 | In the changing-room tests, 6–10 of 36 goals per method were missed although the robot knew where it was (error < 0.30 m) | Nav2 itself: timeouts, aborts, once "Resulting plan has 0 poses"; exact cause unknown because Nav2's log is not kept per run | Counted separately, so the localization comparison is not affected; Nav2's log should be saved per run | Open |
+| F-41 | 4.52 | 10 of 118 stack starts timed out (Gazebo clock, AMCL or Nav2 activation) | Machine busy at start-up; not investigated further | Automatic second try; 9 succeeded, one AMCL wrong-start run is missing (3 runs instead of 4) | Worked around |
+| F-42 | 4.52, 4.53 | EKF heading falls 45–70° behind while the robot turns on the spot in small rooms; once the hybrid then switched to a wrong heading and stayed LOST for 4 min | Turning in place: odometry heading and the ±search window of the scan matcher; AMCL sends no update while the robot stands still | The hybrid's switches fix the heading in nearly all cases; the LOST state is reported but nothing reacts yet (Nav2 should stop or rotate) | Open |
+| F-43 | 4.52 | EKF drifted 9.4 m while the robot was stuck against a new table (random scene 2) | Wheels kept turning (wheel slip); matches near the drifting guess passed the χ² test | The hybrid in the same scene stayed at 0.07 m; for the pure EKF an IMU or slip check would be needed | Fixed by the hybrid |
+| F-44 | 4.52 | After the kidnap, AMCL, EKF and hybrid all stayed lost | All are local: AMCL's `recovery_alpha_*` are 0, so it never spreads new particles | Camera relocalization (Step 4.53): recovered in 4 of 4 runs within about 10 s | Fixed with ORB |
+| F-45 | 4.53 | ORB recording stopped itself after a few seconds, twice | `rosbot.sh stop_all` runs `pkill -f` with a pattern containing `orb_relocalizer.py`, which matched my own command line | Run the recording from a saved script file | Fixed |
+| F-46 | 4.53 | No colour camera calibration (`camera_info`) arrived | The bridge translated `camera/camera_info`, but Gazebo publishes `rgb/camera_info` | Added the topic to the bridge; fallback calibration from the 69° field of view | Fixed |
+| F-47 | 4.53 | Only ~23 ORB features per image and 2 keyframes per tour | Plain grey floor in the lower half of the tilted camera image; posters hung too high | Posters lowered to 0.25–0.95 m, floor texture added: ~266 features, 53 keyframes | Fixed |
 
 ---
 
@@ -1314,7 +1704,7 @@ That gap explains cause C. When the robot is stuck, the wheels say "moving" and 
 | `scripts/furniture_mapper.py` | Builds the 3D furniture map |
 | `scripts/merge_maps.py` | Combines the laser map and the furniture map |
 | `config/` | Settings for Nav2, the map program and the viewer |
-| `robot_config/`, `overlay/` | Puts the camera on the robot, at the lower resolution |
+| `robot_config/`, `overlay/` | Puts the camera (OAK-D or D435) on the robot, at the lower resolution |
 | `launch/realsense_d435.launch.py` | Starts the real camera (not tested yet) |
 | `docs/build_docx/build.sh` | Makes the Word version of this log |
 | `scripts/make_sim_config.py` | Makes the simulation's settings from the real robot's (Step 4.29) |
@@ -1326,6 +1716,11 @@ That gap explains cause C. When the robot is stuck, the wheels say "moving" and 
 | `scripts/robot_marks.py` | Records tape marks while mapping; sets the start position from the `start` mark (Step 4.34) |
 | `scripts/make_report.py` | Writes the test report |
 | `robot_config_lidar/` | Laser-only set-up of the simulated ROSbot XL (made by `make_sim_config.py`, F-25) |
+| `launch/oakd.launch.py`, `config/oakd.yaml` | Start and settings of the real OAK-D camera (Step 4.46) |
+| `scripts/record_video.py`, `config/video.rviz` | Records the demo video (Step 4.47) |
+| `scripts/ekf_localizer.py` | EKF localizer with scan matching, the alternative to AMCL (`LOCALIZER=ekf`, Step 4.48) |
+| `scripts/compare_localizers.sh`, `scripts/compare_localizers_report.py` | AMCL vs EKF comparison runs and their summary (Step 4.48) |
+| `scripts/loc_error_logger.py` | Logs estimate vs true position during a run (Step 4.48) |
 
 ---
 

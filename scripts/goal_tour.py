@@ -184,9 +184,11 @@ def main():
             grab("RViz", os.path.join(args.out, f"goal{i}_rviz.png"))
         else:
             # point Gazebo's view at the robot, so the screenshot shows where it REALLY is
-            subprocess.run(["ign", "service", "-s", "/gui/move_to", "--reqtype", "ignition.msgs.StringMsg",
-                            "--reptype", "ignition.msgs.Boolean", "--timeout", "3000", "--req", 'data: "rosbot"'],
-                           capture_output=True, timeout=10)
+            # (GZ_FOLLOW=0: leave the view alone, e.g. while record_video.py records a top-down view)
+            if os.environ.get("GZ_FOLLOW", "1") != "0":
+                subprocess.run(["ign", "service", "-s", "/gui/move_to", "--reqtype", "ignition.msgs.StringMsg",
+                               "--reptype", "ignition.msgs.Boolean", "--timeout", "3000", "--req", 'data: "rosbot"'],
+                               capture_output=True, timeout=10)
             node.spin_for(3.0)
             for title, tag in (("RViz", "rviz"), ('"Gazebo"', "gazebo")):
                 grab(title.strip('"'), os.path.join(args.out, f"goal{i}_{tag}.png"))
