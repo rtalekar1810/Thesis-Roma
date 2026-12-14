@@ -125,9 +125,23 @@ class FurnitureMapper(Node):
         if self.last_t is not None and 0 <= t - self.last_t < 1.0 / self.rate:
             return
         if self.cam_in_base is None:
-            try:
-                self.cam_in_base = tf_to_rt(self.tf_buffer.lookup_transform(msg.header.frame_id, self.camera_frame, Time()))[1]
-            except Exception:
+            # The camera frame's name depends on the driver (our launch file: camera_depth_optical_frame;
+            # the Husarion RealSense: e.g. d435_depth_optical_frame). Try the configured one, then any
+            # *depth_optical_frame in TF.
+            names = [self.camera_frame] + sorted(
+                f.split()[1] for f in self.tf_buffer.all_frames_as_string().splitlines()
+                if f.startswith("Frame ") and f.split()[1].endswith("depth_optical_frame"))
+            for name in names:
+                try:
+                    self.cam_in_base = tf_to_rt(self.tf_buffer.lookup_transform(msg.header.frame_id, name, Time()))[1]
+                    self.get_logger().info(f"Camera frame: {name}. Building the furniture map.")
+                    break
+                except Exception:
+                    continue
+            if self.cam_in_base is None:
+                self.get_logger().warn(
+                    f"No camera frame in TF (tried {names}). Set -p camera_frame:=<frame of the depth image>.",
+                    throttle_duration_sec=10.0)
                 return
         self.last_t = t
         pts = np.frombuffer(msg.data, np.float32).reshape(-1, 3)
