@@ -169,7 +169,7 @@ start_sim() {
   rm -rf ~/.ignition/gazebo/log* ~/.gz/ 2>/dev/null || true
   sleep 2
   if [ "$ROBOT_MODEL" = rosbot_xl ]; then
-    $PY "$DIR/scripts/make_sim_config.py" || die "make_sim_config.py failed"
+    CAMERA=$CAMERA $PY "$DIR/scripts/make_sim_config.py" || die "make_sim_config.py failed"
   fi
   log "Launching Gazebo simulation (robot: $ROBOT_MODEL, world: $WORLD, camera: $CAMERA)..."
   open_term sim "1: Gazebo simulation" "$SIM_ENV ros2 launch rosbot_gazebo simulation.launch.py robot_model:=$ROBOT_MODEL $GZ_WORLD_ARG x:=$SPAWN_X y:=$SPAWN_Y rviz:=False $([ "$DISPLAY_OFF" = true ] && echo gz_headless_mode:=True) $ROBOT_ARGS"

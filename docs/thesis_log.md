@@ -1567,7 +1567,39 @@ The research paper now has the method (Sections 3.5 and 3.6, Figures 8 and 9), t
 | Speed | 1.3 ms per depth image |
 | Blob cleanup on the saved simulation furniture maps | office: 109 of 6152 cells removed (1.8%); lab: 19 of 5829 (0.3%). The clean simulated maps barely change, so real furniture is not removed |
 
-The real test, re-mapping the lab with both filters, is still to be done.
+**The first real furniture map looked nothing like the simulation's.** Instead of scattered dots, it had walls drawn as bands 30–60 cm thick and large solid blobs on open floor. That pattern points to a wrong camera **position or tilt** in the robot model, not to pixel noise:
+
+- **Tilt:** if the model thinks the camera points less steeply down than it really does, the floor ahead "rises" above the 5 cm cut-off and becomes obstacles.
+- **Position:** if the camera's place or turn is slightly off, every wall is drawn again a little shifted from each new viewpoint.
+
+In Gazebo the model and the camera are the same thing, so this error cannot appear there.
+
+**A check for the camera's position: `scripts/camera_check.py`.** It needs only things that are always there:
+
+1. **Floor:** it fits a plane $z = a x + b y + c$ to the floor points seen by the camera, in the robot's frame. Points far from the plane are dropped and the fit is repeated. The real floor is flat at height 0, so:
+   - $\arctan a$ is the forward tilt error;
+   - $\arctan b$ is the sideways tilt error;
+   - $c$ is the height error.
+2. **Walls:** it compares the camera's points at the laser's height with the laser scan, as the median distance from each camera point to the nearest laser point. It then turns the camera points by −10° to +10° and reports the turn that fits best. That turn is the camera's yaw error.
+
+On synthetic points with a known error (2° tilt, 1 cm high), it measured 2.01° and 1.01 cm. In the simulation it reported 0.1° slope, 0.0 cm height and a 0.9 cm wall gap, so "OK", as expected. On the real robot it still has to be run.
+
+**The flying-pixel filter, made safer.** In the simulation the first version dropped about 1,300 pixels per picture of perfect depth. The simulated camera sits only 11 cm high, so the floor 2–3 m ahead is seen at a very flat angle. Its depth changes by more than 8% from one pixel to the next, which the filter took for an edge. The new rule adds one condition: on at least one side, the neighbour must continue **flat** (its own step must be less than a third of the jump). That is true for a pixel hanging between a surface and the wall behind it, but not for a smooth, steep floor. On synthetic images it catches every planted flying pixel and drops 0.04% (camera at 30 cm) to 0.36% (camera at 11 cm) of good pixels within the 3 m working range. In the simulation it now drops 464 pixels per picture, and 70% of those are beyond 3 m, where they are not used anyway. One limit remains: a very thin object far away (a chair leg 1 pixel wide at 3 m) looks like a flying pixel and is dropped. The laser sees legs anyway.
+
+**A bug found on the way (F-50):** the simulation still built the robot with the OAK-D model, because `rosbot.sh` did not pass its camera choice to `make_sim_config.py`. So the simulated camera published on the OAK-D topics, which the RealSense setting does not read. It is fixed, and the test also showed the new `DISPLAY_OFF` mode starting the whole simulation without any window.
+
+The real test, re-mapping the lab after running `camera_check.py`, is still to be done.
+
+**Colouring the map by height.** The black-and-white furniture map shows *where* something is, but not *how high* it is, so a 10 cm box and a desk look the same. Every full save now also writes `<map>_furniture_height.png` (`scripts/height_map.py`). It colours each occupied cell by the top of the highest thing the camera saw there, on one blue scale from light (low) to dark (high), in four bands:
+
+| Height | What it usually is |
+|---|---|
+| 3–15 cm | below the laser: only the camera sees it |
+| 15–40 cm | the robot's own height: it would hit it |
+| 40–75 cm | chair seats, low tables |
+| 75–100 cm | desks, table tops, walls |
+
+The Nav2 map itself stays black and white. In RViz, the live camera points ("RealSense obstacles") are now coloured the same way, by height. On the simulated office the picture shows what was expected: walls and desks dark, chairs mid-blue, round chair bases light.
 
 ## 5. What I found out, and what is still open
 
@@ -1707,7 +1739,8 @@ That gap explains cause C. When the robot is stuck, the wheels say "moving" and 
 | F-46 | 4.53 | No colour camera calibration (`camera_info`) arrived | The bridge translated `camera/camera_info`, but Gazebo publishes `rgb/camera_info` | Added the topic to the bridge; fallback calibration from the 69° field of view | Fixed |
 | F-47 | 4.53 | Only ~23 ORB features per image and 2 keyframes per tour | Plain grey floor in the lower half of the tilted camera image; posters hung too high | Posters lowered to 0.25–0.95 m, floor texture added: ~266 features, 53 keyframes | Fixed |
 | F-48 | 4.54 | Real robot: laser map fine, furniture map empty | The mapper looked for the camera under a fixed name from our old launch file; the Husarion RealSense driver uses another, so every picture was silently skipped | The mapper finds any `*depth_optical_frame` and logs which; warns every 10 s if none | Fixed (340 frames mapped) |
-| F-49 | 4.54 | Real camera map full of speckles (7.95 m² of obstacles, 5× the laser's) | Real D435 noise the simulation lacks: flying pixels at object edges, scattered single points; the camera's own smoothing filters are probably off in the Husarion driver | Flying-pixel filter in `depth_obstacles.py`, blob cleanup (< 4 cells) in `furniture_mapper.py` | Built and tested on synthetic data; re-mapping on the robot open |
+| F-49 | 4.54 | Real camera map full of speckles (7.95 m² of obstacles, 5× the laser's) | Real D435 noise the simulation lacks: flying pixels at object edges, scattered single points; the camera's own smoothing filters are probably off in the Husarion driver | Flying-pixel filter in `depth_obstacles.py`, blob cleanup (< 4 cells) in `furniture_mapper.py`; the thick walls point to a wrong camera pose in the robot model, so `camera_check.py` measures it | Built and tested in simulation; camera check and re-mapping on the robot open |
+| F-50 | 4.54 | Simulation started with the OAK-D model although CAMERA=realsense; no camera clouds | `rosbot.sh` did not pass CAMERA to `make_sim_config.py`, whose default was still oakd | CAMERA passed on; default changed to realsense | Fixed |
 
 ---
 

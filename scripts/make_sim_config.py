@@ -94,7 +94,7 @@ def components(log):
     lidar = ("  - type: LDR03            # Slamtec RPLIDAR A2M12 (the real robot's lidar)\n"
              "    parent_link: cover_link  # same place as Husarion's own ROSbot XL configurations\n"
              "    xyz: -0.01 0.0 0.0\n    rpy: 0.0 0.0 0.0\n    device_namespace: ''\n")
-    camera = os.environ.get("CAMERA", "oakd")
+    camera = os.environ.get("CAMERA", "realsense")
     cam_type = {"oakd": "CAM11            # Luxonis OAK-D (Husarion's OAK-D Pro model; overlay/: 640x400 @ 15 Hz)",
                 "realsense": "CAM02            # Intel RealSense D435"}.get(camera, "CAM11")
     cam = (f"  - type: {cam_type}\n"

@@ -6,7 +6,7 @@ components:
     xyz: -0.01 0.0 0.0
     rpy: 0.0 0.0 0.0
     device_namespace: ''
-  - type: CAM11            # Luxonis OAK-D (Husarion's OAK-D Pro model; overlay/: 640x400 @ 15 Hz)
+  - type: CAM02            # Intel RealSense D435
     parent_link: base_link   # position = robot/robot.env (same as the real robot's camera TF)
     xyz: 0.17 0.0 0.10
     rpy: 0.0 0.21 0.0

@@ -23,6 +23,8 @@ import os
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 import numpy as np  # noqa: E402
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # height_map.py next to this file
 import rclpy
 from nav_msgs.msg import OccupancyGrid
 from rclpy.duration import Duration
@@ -257,6 +259,13 @@ class FurnitureMapper(Node):
         if voxels:  # the full 3D grid is ~50 MB: only on explicit / final saves
             np.savez_compressed(self.save_path + "_voxels.npz", lo=self.lo, seen=self.seen, res=self.res,
                                 origin=[self.ox, self.oy, self.min_h])
+            try:  # the same map coloured by height (light = low, dark = high), for looking at
+                import height_map
+                img, _ = height_map.height_image(self.lo, self.seen, self.res, self.min_h, occ2d=occ)
+                if img is not None:
+                    height_map.write_png(self.save_path + "_height.png", img)
+            except Exception as e:  # a picture must never break saving the map
+                self.get_logger().warn(f"height picture not written: {e}")
         txt = f"saved {self.save_path}.yaml ({int(occ.sum())} occupied cells, {self.frames} frames)"
         if not quiet:
             self.get_logger().info(txt)

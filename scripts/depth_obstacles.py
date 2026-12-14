@@ -67,20 +67,31 @@ def voxel_downsample(pts, size):
 def flying_pixels(d, ratio, min_jump):
     """Boolean mask of 'flying' pixels in a depth image d (NaN = no depth).
 
-    A pixel is flying when it differs by more than max(ratio * depth, min_jump) from both its left and
-    right neighbour, or from both its upper and lower neighbour. A missing neighbour counts as a jump,
-    so single valid pixels inside a hole are removed too. A real edge pixel only jumps on one side.
+    A pixel is flying when, along a row or a column, it jumps by more than t = max(ratio * depth, min_jump)
+    to BOTH neighbours, and on at least one side the neighbour continues flat (its own step to the next
+    pixel is < 1/3 of the jump): the pixel hangs between two surfaces. A real edge pixel jumps on one side
+    only; a steep but smooth surface (the floor far ahead, seen at a flat angle) changes evenly, so it is
+    kept. A missing neighbour counts as a jump, so single valid pixels inside a hole are removed too.
     """
     t = np.maximum(ratio * d, min_jump)
-    pad = np.pad(d, 1, mode="edge")  # image border: compare with itself (no jump)
-    c = pad[1:-1, 1:-1]
+    pad = np.pad(d, 2, mode="edge")  # image border: compare with itself (no jump)
+    c = pad[2:-2, 2:-2]
 
-    def jump(nb):  # NaN neighbour -> True (comparison with NaN is False, so test it explicitly)
-        return np.isnan(nb) | (np.abs(c - nb) > t)
+    def nb(dy, dx):
+        return pad[2 + dy:pad.shape[0] - 2 + dy, 2 + dx:pad.shape[1] - 2 + dx]
 
-    horiz = jump(pad[1:-1, :-2]) & jump(pad[1:-1, 2:])
-    vert = jump(pad[:-2, 1:-1]) & jump(pad[2:, 1:-1])
-    return np.isfinite(d) & (horiz | vert)
+    def side(n1, n2):  # (jumps to the neighbour, the neighbour continues flat beyond it)
+        miss = np.isnan(n1)
+        jump = miss | (np.abs(c - n1) > t)
+        flat = miss | (np.abs(n1 - n2) < np.abs(c - n1) / 3)   # NaN n2 -> False: unknown, not flat
+        return jump, flat
+
+    out = np.zeros(d.shape, bool)
+    for (a1, a2), (b1, b2) in ((((0, -1), (0, -2)), ((0, 1), (0, 2))), (((-1, 0), (-2, 0)), ((1, 0), (2, 0)))):
+        ja, fa = side(nb(*a1), nb(*a2))
+        jb, fb = side(nb(*b1), nb(*b2))
+        out |= ja & jb & (fa | fb)
+    return np.isfinite(d) & out
 
 
 class DepthObstacles(Node):
@@ -173,7 +184,8 @@ class DepthObstacles(Node):
 
         ok = np.isfinite(d) & (d >= self.min_range) & (d <= self.max_range)
         if self.edge_ratio > 0:
-            fly = flying_pixels(np.where(ok, d, np.nan), self.edge_ratio, self.edge_min)
+            # only pixels WITHOUT depth count as holes; pixels beyond max_range are real surfaces
+            fly = flying_pixels(np.where(np.isfinite(d) & (d > 0), d, np.nan), self.edge_ratio, self.edge_min)
             self.dropped += int(fly.sum())
             ok &= ~fly
         p_cam = self.rays[ok] * d[ok][:, None]
